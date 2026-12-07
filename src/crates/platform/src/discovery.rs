@@ -3,7 +3,11 @@
 use agent_hud_agents::ALL;
 use agent_hud_core::ProviderDiscovery;
 use serde_json::Value;
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 pub(super) fn discover(home: &Path) -> Vec<ProviderDiscovery> {
     let environment = std::env::vars().collect::<HashMap<_, _>>();
@@ -54,17 +58,20 @@ fn look_for(
             .map(|location| crate::os::resolve(home, env, location))
             .collect::<Vec<_>>()
     };
+    // The files Agent HUD writes into a client's own folders for its hooks. Their presence alone is Agent HUD's
+    // doing, never the client's: a client never installed must not be found through the settings its hooks went into.
+    let hook_files = client_hook_files(id, home, env);
     if paths(discovery.storage)
         .iter()
         .flatten()
-        .any(|path| path.exists())
+        .any(|path| storage_says_installed(path, &hook_files))
     {
         mark(found, "installed", "client-storage");
     }
     if paths(discovery.settings)
         .iter()
         .flatten()
-        .any(|path| path.exists())
+        .any(|path| path.exists() && settings_say_configured(path, &hook_files))
     {
         mark(found, "configured", "configuration-file");
     }
@@ -124,6 +131,68 @@ fn look_for(
         }
     }
     std::mem::take(found)
+}
+
+/// The files Agent HUD itself writes for a client's hooks: its settings file and the file a hooks-only client
+/// shadows. A file left there by an install says nothing about the client.
+fn client_hook_files(id: &str, home: &Path, env: &HashMap<String, String>) -> Vec<PathBuf> {
+    // A client split off an agent (`agents::split`) takes that agent's hooks.
+    let agent = agent_hud_agents::by_id(id).or_else(|| {
+        agent_hud_agents::split::all()
+            .flatten()
+            .find(|client| client.id == id)
+            .and_then(|client| agent_hud_agents::by_id(client.agent))
+    });
+    let Some(hooks) = agent.and_then(|agent| agent.hooks) else {
+        return Vec::new();
+    };
+    let mut files = hooks
+        .settings
+        .iter()
+        .flat_map(|location| crate::os::resolve(home, env, location))
+        .collect::<Vec<_>>();
+    if let agent_hud_agents::hooks::Layout::Events {
+        shadowed: Some(location),
+    } = &hooks.layout
+    {
+        files.extend(crate::os::resolve(home, env, location));
+    }
+    files
+}
+
+/// Whether a storage place says the client is installed: one of its own files, or a folder holding more than the
+/// files Agent HUD writes for its hooks. A folder an install left with only those files (Cursor's `~/.cursor`) says
+/// nothing; nor does an empty one.
+fn storage_says_installed(path: &Path, hook_files: &[PathBuf]) -> bool {
+    if !path.exists() || hook_files.iter().any(|hook| hook == path) {
+        return false;
+    }
+    if !path.is_dir() {
+        return true;
+    }
+    fs::read_dir(path).map_or(true, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .any(|entry| !hook_files.iter().any(|hook| hook == &entry.path()))
+    })
+}
+
+/// Whether a settings file says the client was set up: one that is not one of Agent HUD's hooks files, or one that
+/// holds more than hooks (Droid's `settings.json` keeps what the client reads beside them).
+fn settings_say_configured(path: &Path, hook_files: &[PathBuf]) -> bool {
+    if !hook_files.iter().any(|hook| hook == path) {
+        return true;
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return true;
+    };
+    if bytes.len() > 1024 * 1024 {
+        return true;
+    }
+    match serde_json::from_slice::<Value>(&agent_hud_agents::discovery::jsonc(&bytes)) {
+        Ok(Value::Object(object)) => object.keys().any(|key| key != "hooks"),
+        _ => true,
+    }
 }
 
 /// The machine as a client's own configuration rule looks at it.
@@ -246,7 +315,7 @@ mod tests {
         file(&home.join(".kimi/sessions/s.jsonl"), "x");
         file(&home.join(".kimi/sessions/empty.jsonl"), "");
         file(&home.join(".codebuddy/projects/p/s.jsonl"), "x");
-        file(&home.join(".workbuddy/settings.json"), "{}");
+        file(&home.join(".workbuddy/settings.json"), r#"{"theme":"dark"}"#);
         file(&home.join(".local/share/devin/cli/sessions.db"), "x");
         file(
             &home.join(".dsh/sessions/--work--/session-1/session.v4.jsonl.zstd"),
@@ -276,6 +345,34 @@ mod tests {
             found["codebuddy"],
             ["client-storage", "local-session-files"]
         );
+    }
+
+    #[test]
+    fn the_files_agent_hud_writes_for_hooks_do_not_say_a_client_is_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        // What an install leaves on a machine without the clients: an empty hooks file, and the folder it made.
+        file(&home.join(".cursor/hooks.json"), r#"{"hooks":{}}"#);
+        file(&home.join(".factory/hooks.json"), "{}");
+        file(&home.join(".factory/settings.json"), r#"{"hooks":{}}"#);
+        file(&home.join(".claude/settings.json"), r#"{"hooks":{}}"#);
+        let found = from_files(home, &[]);
+        assert!(found["cursor"].is_empty(), "{:?}", found["cursor"]);
+        assert!(found["droid"].is_empty(), "{:?}", found["droid"]);
+        assert!(found["claude"].is_empty(), "{:?}", found["claude"]);
+    }
+
+    #[test]
+    fn a_clients_own_files_still_say_it_is_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        file(&home.join(".cursor/chats/s.jsonl"), "x");
+        file(&home.join(".factory/settings.json"), r#"{"model":"auto"}"#);
+        file(&home.join(".claude/projects/p/s.jsonl"), "x");
+        let found = from_files(home, &[]);
+        assert_eq!(found["cursor"], ["client-storage", "local-session-files"]);
+        assert_eq!(found["droid"], ["configuration-file"]);
+        assert_eq!(found["claude"], ["client-storage", "local-session-files"]);
     }
 
     #[test]
