@@ -40,10 +40,11 @@ fn every_client_of_the_database_has_its_store_and_its_own_plugin() {
             "opencode" => include_str!("export.js"),
             _ => "export const AgentHUDSessionObserver = server;\n",
         };
+        let states = client.agent.id == "opencode";
         assert_eq!(
             observer.body,
             format!(
-                "{}const SOURCE = \"{id}\", FOLDER = \"{id}\";\nconst CHANNEL = /*agent-hud:channel*/ null;\n{}{}{export}",
+                "{}const SOURCE = \"{id}\", FOLDER = \"{id}\";\nconst CHANNEL = /*agent-hud:channel*/ null;\nconst STATES = {states};\n{}{}{export}",
                 observer.marker,
                 include_str!("../hooks/mailbox.js"),
                 include_str!("observer.js"),
@@ -52,8 +53,9 @@ fn every_client_of_the_database_has_its_store_and_its_own_plugin() {
             "{}",
             client.agent.id
         );
-        assert_eq!(observer.at_key, "completedAtMs");
-        assert!(!observer.states);
+        // Only OpenCode's own plugin records a turn while it runs; its forks read every record as a finished turn.
+        assert_eq!(observer.at_key, if states { "observedAtMs" } else { "completedAtMs" });
+        assert_eq!(observer.states, states);
     }
     assert!(!include_str!("observer.js").contains("\"opencode"));
     assert!(store("pi").is_none());
@@ -124,8 +126,9 @@ fn a_turn_recorded_under_opencode_2_is_a_completed_turn_without_a_terminal() {
     // terminal, so its records carry no navigation target.
     let record = json!({
         "version": 1, "sessionID": "opencode:ses_e5415bdccffe", "workspace": "/repo", "title": "Fix the login form",
-        "model": "mock-1", "providerID": "mock", "turnID": "msg_1abea442f001",
+        "model": "mock-1", "providerID": "mock", "turnID": "msg_1abea442f001", "state": "completed",
         "startedAtMs": 1_793_885_619_559i64, "completedAtMs": 1_793_885_619_686i64,
+        "observedAtMs": 1_793_885_619_686i64,
     });
     let event = crate::parse_observation("opencode", &record).unwrap();
     assert_eq!(event.session_id, "opencode:ses_e5415bdccffe");
@@ -137,10 +140,32 @@ fn a_turn_recorded_under_opencode_2_is_a_completed_turn_without_a_terminal() {
 }
 
 #[test]
+fn opencode_records_a_turn_while_it_runs_and_leaves_it_idle_at_the_end() {
+    // OpenCode 2's plugin writes the turn when its execution starts, so the HUD shows it running before it ends.
+    let running = json!({
+        "version": 1, "sessionID": "opencode:ses_e5415bdccffe", "workspace": "/repo", "title": "Fix the login form",
+        "turnID": "msg_1abea442f001", "state": "running",
+        "startedAtMs": 1_793_885_619_559i64, "observedAtMs": 1_793_885_619_600i64,
+    });
+    let event = crate::parse_observation("opencode", &running).unwrap();
+    assert_eq!(event.data["state"], "running");
+    assert_eq!(event.data["outcome"], Value::Null);
+    // The end replaces it, the same turn and the same record file.
+    let ended = json!({
+        "version": 1, "sessionID": "opencode:ses_e5415bdccffe", "workspace": "/repo", "title": "Fix the login form",
+        "turnID": "msg_1abea442f001", "state": "completed",
+        "startedAtMs": 1_793_885_619_559i64, "observedAtMs": 1_793_885_619_686i64,
+    });
+    let event = crate::parse_observation("opencode", &ended).unwrap();
+    assert_eq!(event.data["state"], "completed");
+}
+
+#[test]
 fn a_turn_that_took_a_message_names_it_and_carries_its_reply() {
     let record = json!({
         "version": 1, "sessionID": "opencode:ses_e5415bdccffe", "workspace": "/repo", "turnID": "msg_1",
-        "startedAtMs": 1_793_885_619_559i64, "completedAtMs": 1_793_885_619_686i64,
+        "state": "completed", "startedAtMs": 1_793_885_619_559i64,
+        "completedAtMs": 1_793_885_619_686i64, "observedAtMs": 1_793_885_619_686i64,
         "delivered": "m-d8776a7228b7", "message": "Done: OC_SENT",
     });
     let event = crate::parse_observation("opencode", &record).unwrap();
@@ -149,7 +174,8 @@ fn a_turn_that_took_a_message_names_it_and_carries_its_reply() {
     // A message id that is not one, and an empty reply, are left out.
     let record = json!({
         "version": 1, "sessionID": "opencode:ses_e5415bdccffe", "workspace": "/repo", "turnID": "msg_1",
-        "startedAtMs": 1_793_885_619_559i64, "completedAtMs": 1_793_885_619_686i64,
+        "state": "completed", "startedAtMs": 1_793_885_619_559i64,
+        "completedAtMs": 1_793_885_619_686i64, "observedAtMs": 1_793_885_619_686i64,
         "delivered": "../m", "message": "  ",
     });
     let event = crate::parse_observation("opencode", &record).unwrap();
@@ -158,8 +184,9 @@ fn a_turn_that_took_a_message_names_it_and_carries_its_reply() {
     // One that failed ends without an answer, so its sender learns it.
     let record = json!({
         "version": 1, "sessionID": "opencode:ses_e5415bdccffe", "workspace": "/repo", "turnID": "msg_1",
-        "startedAtMs": 1_793_885_619_559i64, "completedAtMs": 1_793_885_619_686i64,
-        "delivered": "m-d8776a7228b7", "state": "ended", "stopReason": "error",
+        "state": "ended", "startedAtMs": 1_793_885_619_559i64,
+        "completedAtMs": 1_793_885_619_686i64, "observedAtMs": 1_793_885_619_686i64,
+        "delivered": "m-d8776a7228b7", "stopReason": "error",
     });
     let event = crate::parse_observation("opencode", &record).unwrap();
     assert_eq!(event.data["state"], "ended");

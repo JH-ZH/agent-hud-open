@@ -30,6 +30,14 @@ function inbox() {
       } catch { /* Observability must never interrupt the client. */ }
     },
 
+    // A turn that ends without a record (a failure no message waits on) takes the running record it wrote with it,
+    // so the session is not left running until the week's prune.
+    remove(sessionID, turnID) {
+      try {
+        unlinkSync(join(directory, createHash("sha256").update(sessionID + "\0" + turnID).digest("hex") + ".json"));
+      } catch { /* It is already gone, or was never written. */ }
+    },
+
     // A session deleted in the client takes its records along, so it leaves Agent HUD's list as it left the client's.
     forget(id) {
       try {
@@ -87,28 +95,46 @@ async function server(input) {
       ? { kind: "iTermSession", id } : undefined;
   }
 
+  // The turn a busy stretch runs, recorded while it runs: only OpenCode's own plugin is read for states (its forks'
+  // records are read as completed turns, so a running record would show them as finished).
+  function running(id, value) {
+    if (!STATES || value.child || !value.prompt?.id) return;
+    turns.write({
+      version: 1, sessionID: SOURCE + ":" + id, workspace: value.directory || input.directory, title: value.title,
+      turnID: value.prompt.id, state: "running", startedAtMs: value.startedAtMs || Date.now(),
+      observedAtMs: Date.now(), navigationTarget: navigationTarget(),
+    });
+  }
+
   // A busy stretch holds tool calls, retries, compaction and queued prompts, and ends when the session goes idle. It
   // completed when its newest reply answers its newest prompt, stopped on its own and carries no error. An error or an
   // abort makes the session idle before the reply that carries it is closed, so a reply still open is judged on closing.
   function settle(id, value) {
     const { reply, prompt, startedAtMs } = value;
     if (reply && !reply.completedAtMs && (!prompt || reply.parentID === prompt.id)) { value.waiting = true; return; }
-    const delivered = value.delivered, parts = value.parts?.[reply?.id];
+    const delivered = value.delivered, parts = value.parts?.[reply?.id], runningTurn = prompt?.id;
     value.reply = value.prompt = value.startedAtMs = value.waiting = value.delivered = value.parts = undefined;
-    if (!reply || value.child || (prompt && reply.parentID !== prompt.id)) return;
+    if (!reply || value.child || (prompt && reply.parentID !== prompt.id)) {
+      if (STATES && runningTurn) turns.remove(SOURCE + ":" + id, runningTurn);
+      return;
+    }
     const record = {
       version: 1, sessionID: SOURCE + ":" + id, workspace: value.directory || input.directory, title: value.title,
       model: reply.modelID, providerID: reply.providerID, turnID: reply.parentID,
       startedAtMs: startedAtMs || reply.createdAtMs || reply.completedAtMs, completedAtMs: Date.now(),
-      navigationTarget: navigationTarget(), delivered,
+      observedAtMs: Date.now(), navigationTarget: navigationTarget(), delivered,
     };
     // A turn that took another agent's message and failed or was stopped is recorded as ended, so its sender learns.
     if (reply.error) {
       if (delivered) turns.write({ ...record, state: "ended", stopReason: reply.error === "MessageAbortedError" ? "aborted" : "error" });
+      else if (STATES && runningTurn) turns.remove(SOURCE + ":" + id, runningTurn);
       return;
     }
-    if (reply.summary || reply.finish !== "stop") return;
-    turns.write({ ...record, message: parts ? Object.values(parts).join("").slice(0, 40000) || undefined : undefined });
+    if (reply.summary || reply.finish !== "stop") {
+      if (STATES && runningTurn) turns.remove(SOURCE + ":" + id, runningTurn);
+      return;
+    }
+    turns.write({ ...record, state: "completed", message: parts ? Object.values(parts).join("").slice(0, 40000) || undefined : undefined });
   }
 
   // How the session's newest prompt was asked: its model and agent, which a message then runs on as a typed prompt would.
@@ -214,6 +240,7 @@ async function server(input) {
               const busy = session(properties.sessionID);
               busy.startedAtMs ||= Date.now();
               busy.waiting = undefined;
+              running(properties.sessionID, busy);
             }
             if (type === "idle" && value) settle(properties.sessionID, value);
             break;
@@ -228,9 +255,10 @@ async function server(input) {
 // prompts. It completed when it succeeded and its newest prompt, reply or compaction is a reply that stopped on its own
 // and carries no error; a compaction or a shell command run on its own is no turn, and neither is a child session's
 // run. OpenCode 2 runs plugins in one background service for every terminal, so a record names no terminal.
-function setup(ctx) {
+async function setup(ctx) {
   if (!ctx?.event?.subscribe || !ctx.session) return;
   const turns = inbox(), started = new Map(), controller = new AbortController();
+  const mailbox = agentHudMailbox(SOURCE);
   const here = ctx.location?.directory, looking = {}, mine = new Set([looking]);
   // The message on its way into each session (or `looking`, while a copy looks whether the session takes one now),
   // shared by every copy in the process: two copies may serve one folder (under different workspaces), and each could
@@ -259,15 +287,37 @@ function setup(ctx) {
       version: 1, sessionID: SOURCE + ":" + id, workspace: directory,
       title: info.title, model: reply.model?.id, providerID: reply.model?.providerID, turnID: prompt?.id || reply.id,
       startedAtMs: startedAtMs || info.time?.busy || prompt?.time?.created || reply.time?.created || at,
-      completedAtMs: Date.now(), delivered: asked.map((message) => message.metadata?.agentHud?.message).findLast(Boolean),
+      completedAtMs: Date.now(), observedAtMs: Date.now(),
+      delivered: asked.map((message) => message.metadata?.agentHud?.message).findLast(Boolean),
     };
     if (stopReason) {
       if (record.delivered) turns.write({ ...record, state: "ended", stopReason });
+      else if (STATES) turns.remove(record.sessionID, record.turnID);
       return;
     }
-    if (reply.type !== "assistant" || reply.error || reply.finish !== "stop" || !reply.time?.completed) return;
+    if (reply.type !== "assistant" || reply.error || reply.finish !== "stop" || !reply.time?.completed) {
+      if (STATES) turns.remove(record.sessionID, record.turnID);
+      return;
+    }
     const words = (reply.content || []).filter((part) => part?.type === "text" && typeof part.text === "string");
-    turns.write({ ...record, message: words.map((part) => part.text).join("").slice(0, 40000) || undefined });
+    turns.write({ ...record, state: "completed", message: words.map((part) => part.text).join("").slice(0, 40000) || undefined });
+  }
+
+  // The turn an execution runs, recorded while it runs: the newest prompt of the session it belongs to is the turn's
+  // key, so the record the execution's end writes replaces it. An execution that ended meanwhile keeps its own record.
+  async function running(id, at) {
+    if (!STATES) return;
+    try {
+      const info = await ctx.session.get({ sessionID: id }), directory = info?.location?.directory || here;
+      if (!info || info.parentID || (here && directory !== here) || started.get(id) !== at) return;
+      const messages = await ctx.session.context({ sessionID: id });
+      const prompt = messages.filter((message) => prompts.includes(message.type) && !(message.time?.created > at)).at(-1);
+      if (!prompt?.id || started.get(id) !== at) return;
+      turns.write({
+        version: 1, sessionID: SOURCE + ":" + id, workspace: directory, title: info.title,
+        turnID: prompt.id, state: "running", startedAtMs: at, observedAtMs: Date.now(),
+      });
+    } catch { /* Observability must never interrupt the client. */ }
   }
 
   // Messages go only to the main sessions of the folder this copy serves, and the claim beside a message (`take`) lets
@@ -275,7 +325,7 @@ function setup(ctx) {
   // (`busy`) and when the last ended (`idle`); one with an undo still pending waits, since a prompt would make the undo
   // final. The prompt joins the session's queue and runs on the session's own agent and model, as a typed one would;
   // the next goes in once an execution has ended since.
-  const stop = handOver(agentHudMailbox(SOURCE), {
+  const stop = handOver(mailbox, {
     async list() {
       if (!here) return [];
       const answer = await ctx.session.list({ directory: here, parentID: null, order: "desc", limit: 200 });
@@ -308,8 +358,10 @@ function setup(ctx) {
       try {
         const id = event?.data?.sessionID, at = event?.created || Date.now();
         if (!id) continue;
-        if (event.type === "session.execution.started") started.set(id, at);
-        else if (event.type === "session.deleted") { started.delete(id); handed.delete(id); turns.forget(id); }
+        if (event.type === "session.execution.started") {
+          started.set(id, at);
+          running(id, at).catch(() => {});
+        } else if (event.type === "session.deleted") { started.delete(id); handed.delete(id); turns.forget(id); }
         // A shutdown ends no turn: the execution resumes when OpenCode starts again.
         else if (event.data.reason === "shutdown") started.delete(id);
         else {
@@ -320,10 +372,28 @@ function setup(ctx) {
       } catch { /* Observability must never interrupt the client. */ }
     }
   })().catch(() => {});
-  // A copy that is unloaded takes back its word for the messages it handed over.
+
+  // A call to Agent HUD's own MCP tools names its session, so Agent HUD knows who sends a message. OpenCode 2 gives
+  // its plugins the tool hooks here rather than in the hook map OpenCode 1's function returns (`server`).
+  const toolHooks = [];
+  if (ctx?.tool?.hook) {
+    try {
+      toolHooks.push(
+        await ctx.tool.hook("execute.before", (event) => {
+          try { mailbox.calling(event?.sessionID, mailbox.tool(event?.tool), event?.input, event?.callID); } catch { /* Never interrupts the call. */ }
+        }),
+        await ctx.tool.hook("execute.after", (event) => {
+          try { if (mailbox.tool(event?.tool)) mailbox.called(event?.callID); } catch { /* Never interrupts the call. */ }
+        }),
+      );
+    } catch { /* The client may not offer tool hooks; Agent HUD then refuses to send without a known sender. */ }
+  }
+
+  // A copy that is unloaded takes back its word for the messages it handed over, and lets its hooks go.
   return () => {
     controller.abort();
     stop();
     for (const [id, message] of handed) if (mine.has(message)) handed.delete(id);
+    for (const registration of toolHooks) { try { registration?.dispose?.(); } catch { /* Already gone. */ } }
   };
 }

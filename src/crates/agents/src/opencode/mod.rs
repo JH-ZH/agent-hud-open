@@ -92,11 +92,11 @@ pub static AGENT: Agent = Agent {
     discovery: &DISCOVERY,
 };
 
-/// OpenCode's plugin records each turn when it completes (`observer.js`).
-/// OpenCode 1 and OpenCode 2 both load every script in `plugin/` and
-/// `plugins/`, so one script serves both, exporting the plugin of the
-/// version that loads it (`export.js`). Its forks load OpenCode 1's plugin,
-/// written for their own folders and ids.
+/// OpenCode's plugin records each turn while it runs and when it ends
+/// (`observer.js`). OpenCode 1 and OpenCode 2 both load every script in
+/// `plugin/` and `plugins/`, so one script serves both, exporting the plugin
+/// of the version that loads it (`export.js`). Its forks load OpenCode 1's
+/// plugin, written for their own folders and ids, and record only ends.
 static OBSERVER: Observer = Observer {
     turns: Location::data_home(&["opencode"], "agent-hud/turns"),
     script: Location::config_home(&["opencode"], "plugin/agent-hud.js"),
@@ -105,12 +105,13 @@ static OBSERVER: Observer = Observer {
         "// Agent HUD OpenCode session observer\n",
         "const SOURCE = \"opencode\", FOLDER = \"opencode\";\n",
         "const CHANNEL = /*agent-hud:channel*/ null;\n",
+        "const STATES = true;\n",
         include_str!("../hooks/mailbox.js"),
         include_str!("observer.js"),
         include_str!("export.js")
     ),
-    at_key: "completedAtMs",
-    states: false,
+    at_key: "observedAtMs",
+    states: true,
 };
 
 // Kilo Code keeps `kilo.db` in `$XDG_DATA_HOME/kilo` and loads plugins from
@@ -173,6 +174,7 @@ static KILO_OBSERVER: Observer = Observer {
         "// Agent HUD Kilo Code session observer\n",
         "const SOURCE = \"kilo\", FOLDER = \"kilo\";\n",
         "const CHANNEL = /*agent-hud:channel*/ null;\n",
+        "const STATES = false;\n",
         include_str!("../hooks/mailbox.js"),
         include_str!("observer.js"),
         "export const AgentHUDSessionObserver = server;\n"
@@ -239,6 +241,7 @@ static MIMO_CODE_OBSERVER: Observer = Observer {
         "// Agent HUD MiMo Code session observer\n",
         "const SOURCE = \"mimocode\", FOLDER = \"mimocode\";\n",
         "const CHANNEL = /*agent-hud:channel*/ null;\n",
+        "const STATES = false;\n",
         include_str!("../hooks/mailbox.js"),
         include_str!("observer.js"),
         "export const AgentHUDSessionObserver = server;\n"

@@ -44,7 +44,7 @@ pub fn parse_observation(source: &str, record: &Value) -> Result<HookEvent, Stri
     let state = match (observer.states, record["state"].as_str()) {
         (_, Some("ended")) => "ended",
         // A client that records only completed turns still records one that
-        // took another agent's message and ended otherwise (OpenCode's plugin).
+        // took another agent's message and ended otherwise (OpenCode's forks).
         (false, _) => "completed",
         (true, Some("running")) => "running",
         (true, Some("waitingForApproval")) => "waiting",

@@ -2383,7 +2383,7 @@
                     "executionId": "exec-1",
                     "sourceTrajectoryStepInfo": {
                       "cascadeId": "cascade-1",
-                      "stepIndex": 4.0,
+                      "stepIndex": 4,
                       "trajectoryId": "traj-1"
                     },
                     "toolCall": {
@@ -2888,7 +2888,7 @@
                   },
                   "status": "CORTEX_STEP_STATUS_WAITING"
                 },
-                "stepIndex": 4.0
+                "stepIndex": 4
               }
             ]
           }
@@ -10340,15 +10340,17 @@
   "observation/opencode/completed": {
     "input": {
       "record": {
-        "completedAtMs": 1760000000000,
-        "model": "gpt-5",
-        "providerID": "openai",
-        "sessionID": "opencode:ses_1",
-        "startedAtMs": 1759999992000,
-        "title": "Refactor the parser",
-        "turnID": "msg_1",
         "version": 1,
-        "workspace": "/Users/me/project"
+        "sessionID": "opencode:ses_1",
+        "turnID": "msg_1",
+        "state": "completed",
+        "startedAtMs": 1759999992000,
+        "completedAtMs": 1760000000000,
+        "observedAtMs": 1760000000000,
+        "title": "Refactor the parser",
+        "workspace": "/Users/me/project",
+        "model": "gpt-5",
+        "providerID": "openai"
       },
       "source": "opencode"
     },
@@ -10375,15 +10377,17 @@
   "observation/opencode/completed-before-start": {
     "input": {
       "record": {
-        "completedAtMs": 1759999991000,
-        "model": "gpt-5",
-        "providerID": "openai",
-        "sessionID": "opencode:ses_1",
-        "startedAtMs": 1759999992000,
-        "title": "Refactor the parser",
-        "turnID": "msg_1",
         "version": 1,
-        "workspace": "/Users/me/project"
+        "sessionID": "opencode:ses_1",
+        "turnID": "msg_1",
+        "state": "completed",
+        "startedAtMs": 1759999992000,
+        "completedAtMs": 1760000000000,
+        "observedAtMs": 1759999991000,
+        "title": "Refactor the parser",
+        "workspace": "/Users/me/project",
+        "model": "gpt-5",
+        "providerID": "openai"
       },
       "source": "opencode"
     },
@@ -10394,19 +10398,21 @@
   "observation/opencode/iterm-target": {
     "input": {
       "record": {
-        "completedAtMs": 1760000000000,
-        "model": "gpt-5",
-        "navigationTarget": {
-          "id": "w0t1p0:ABCDEF",
-          "kind": "iTermSession"
-        },
-        "providerID": "openai",
-        "sessionID": "opencode:ses_1",
-        "startedAtMs": 1759999992000,
-        "title": "Refactor the parser",
-        "turnID": "msg_1",
         "version": 1,
-        "workspace": "/Users/me/project"
+        "sessionID": "opencode:ses_1",
+        "turnID": "msg_1",
+        "state": "completed",
+        "startedAtMs": 1759999992000,
+        "completedAtMs": 1760000000000,
+        "observedAtMs": 1760000000000,
+        "title": "Refactor the parser",
+        "workspace": "/Users/me/project",
+        "model": "gpt-5",
+        "providerID": "openai",
+        "navigationTarget": {
+          "kind": "iTermSession",
+          "id": "w0t1p0:ABCDEF"
+        }
       },
       "source": "opencode"
     },
@@ -10415,8 +10421,8 @@
       "data": {
         "model": "gpt-5",
         "navigationTarget": {
-          "id": "w0t1p0:ABCDEF",
-          "kind": "iterm-session"
+          "kind": "iterm-session",
+          "id": "w0t1p0:ABCDEF"
         },
         "observedAtMs": 1760000000000,
         "outcome": "completed",
@@ -10436,15 +10442,17 @@
   "observation/opencode/session-other-prefix": {
     "input": {
       "record": {
-        "completedAtMs": 1760000000000,
-        "model": "gpt-5",
-        "providerID": "openai",
-        "sessionID": "pi:abc",
-        "startedAtMs": 1759999992000,
-        "title": "Refactor the parser",
-        "turnID": "msg_1",
         "version": 1,
-        "workspace": "/Users/me/project"
+        "sessionID": "pi:abc",
+        "turnID": "msg_1",
+        "state": "completed",
+        "startedAtMs": 1759999992000,
+        "completedAtMs": 1760000000000,
+        "observedAtMs": 1760000000000,
+        "title": "Refactor the parser",
+        "workspace": "/Users/me/project",
+        "model": "gpt-5",
+        "providerID": "openai"
       },
       "source": "opencode"
     },
@@ -10452,20 +10460,19 @@
       "error": "The observer session identity is invalid"
     }
   },
-  "observation/opencode/state-ignored": {
+  "observation/opencode/uses-observed-at-only": {
     "input": {
       "record": {
-        "completedAtMs": 1760000000000,
-        "model": "gpt-5",
-        "providerID": "openai",
-        "sessionID": "opencode:ses_1",
-        "startedAtMs": 1759999992000,
-        "state": "running",
-        "stopReason": "aborted",
-        "title": "Refactor the parser",
-        "turnID": "msg_1",
         "version": 1,
-        "workspace": "/Users/me/project"
+        "sessionID": "opencode:ses_1",
+        "turnID": "msg_1",
+        "state": "completed",
+        "startedAtMs": 1759999992000,
+        "observedAtMs": 1760000000000,
+        "title": "Refactor the parser",
+        "workspace": "/Users/me/project",
+        "model": "gpt-5",
+        "providerID": "openai"
       },
       "source": "opencode"
     },
@@ -10487,25 +10494,6 @@
       "kind": "session-observation",
       "sessionId": "opencode:ses_1",
       "source": "opencode"
-    }
-  },
-  "observation/opencode/uses-observed-at-only": {
-    "input": {
-      "record": {
-        "model": "gpt-5",
-        "observedAtMs": 1760000000000,
-        "providerID": "openai",
-        "sessionID": "opencode:ses_1",
-        "startedAtMs": 1759999992000,
-        "title": "Refactor the parser",
-        "turnID": "msg_1",
-        "version": 1,
-        "workspace": "/Users/me/project"
-      },
-      "source": "opencode"
-    },
-    "output": {
-      "error": "The observer timestamp precedes its turn"
     }
   },
   "observation/pi/blank-target-id": {
@@ -11228,7 +11216,7 @@
         "providerID": "anthropic",
         "sessionFile": "/Users/me/.pi/agent/sessions/abc.jsonl",
         "sessionID": "pi:abc",
-        "startedAtMs": 1500000000000.0,
+        "startedAtMs": 1500000000000,
         "state": "running",
         "title": "Fix the tests",
         "turnID": "turn-1",
@@ -29257,7 +29245,7 @@
       "command": "'/Applications/Agent HUD.app/Contents/MacOS/agent-hud' --completion-hook copilot",
       "current": {
         "hooks": {},
-        "version": 1.0
+        "version": 1
       },
       "flag": "--completion-hook",
       "source": "copilot"
@@ -30275,7 +30263,7 @@
       "command": "'/Applications/Agent HUD.app/Contents/MacOS/agent-hud' --permission-hook copilot",
       "current": {
         "hooks": {},
-        "version": 1.0
+        "version": 1
       },
       "flag": "--permission-hook",
       "source": "copilot"
@@ -31490,7 +31478,7 @@
       "command": "'/Applications/Agent HUD.app/Contents/MacOS/agent-hud' --completion-hook cursor",
       "current": {
         "hooks": {},
-        "version": 1.0
+        "version": 1
       },
       "flag": "--completion-hook",
       "source": "cursor"
@@ -79464,8 +79452,8 @@
         0,
         -1000,
         1760000000000,
-        9223372036854775807,
-        -9223372036854775808
+        9223372036854776000,
+        -9223372036854776000
       ],
       "payload": {
         "cwd": "/Users/me/project",
@@ -79501,9 +79489,9 @@
       "source": "claude"
     },
     "output": {
+      "0": "1970-01-01T00:00:00+00:00",
       "-1000": "1969-12-31T23:59:59+00:00",
       "-9223372036854775808": null,
-      "0": "1970-01-01T00:00:00+00:00",
       "1760000000000": "2025-10-09T08:53:20+00:00",
       "9223372036854775807": null
     }
@@ -95885,6 +95873,81 @@
         "error": "zcode has no verified Windows hook launch contract; its configuration was not changed"
       },
       "remove": {}
+    }
+  },
+  "observation/opencode/running": {
+    "input": {
+      "record": {
+        "version": 1,
+        "sessionID": "opencode:ses_1",
+        "turnID": "msg_1",
+        "state": "running",
+        "startedAtMs": 1759999992000,
+        "completedAtMs": 1760000000000,
+        "observedAtMs": 1760000000000,
+        "title": "Refactor the parser",
+        "workspace": "/Users/me/project",
+        "model": "gpt-5",
+        "providerID": "openai"
+      },
+      "source": "opencode"
+    },
+    "output": {
+      "atMs": 1760000000000,
+      "data": {
+        "model": "gpt-5",
+        "navigationTarget": null,
+        "observedAtMs": 1760000000000,
+        "outcome": null,
+        "providerId": "openai",
+        "sessionFile": null,
+        "startedAtMs": 1759999992000,
+        "state": "running",
+        "title": "Refactor the parser",
+        "turnId": "msg_1",
+        "workspace": "/Users/me/project"
+      },
+      "kind": "session-observation",
+      "sessionId": "opencode:ses_1",
+      "source": "opencode"
+    }
+  },
+  "observation/opencode/ended": {
+    "input": {
+      "record": {
+        "version": 1,
+        "sessionID": "opencode:ses_1",
+        "turnID": "msg_1",
+        "state": "ended",
+        "startedAtMs": 1759999992000,
+        "completedAtMs": 1760000000000,
+        "observedAtMs": 1760000000000,
+        "title": "Refactor the parser",
+        "workspace": "/Users/me/project",
+        "model": "gpt-5",
+        "providerID": "openai",
+        "stopReason": "aborted"
+      },
+      "source": "opencode"
+    },
+    "output": {
+      "atMs": 1760000000000,
+      "data": {
+        "model": "gpt-5",
+        "navigationTarget": null,
+        "observedAtMs": 1760000000000,
+        "outcome": "interrupted",
+        "providerId": "openai",
+        "sessionFile": null,
+        "startedAtMs": 1759999992000,
+        "state": "ended",
+        "title": "Refactor the parser",
+        "turnId": "msg_1",
+        "workspace": "/Users/me/project"
+      },
+      "kind": "session-observation",
+      "sessionId": "opencode:ses_1",
+      "source": "opencode"
     }
   }
 }

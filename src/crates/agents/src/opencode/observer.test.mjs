@@ -24,6 +24,7 @@ async function plugin() {
     [
       'const SOURCE = "opencode", FOLDER = "opencode";\n',
       `const CHANNEL = ${JSON.stringify(channel)};\n`,
+      "const STATES = true;\n",
       fs.readFileSync(path.join(here, "../hooks/mailbox.js"), "utf8"),
       fs.readFileSync(path.join(here, "observer.js"), "utf8"),
       "export { server, setup };\n",
@@ -60,9 +61,13 @@ async function look() {
 
 /** OpenCode 2's background service as far as the plugin uses it: one store of sessions, a context per folder. */
 function service() {
-  const sessions = new Map(), history = new Map(), subscribers = new Set(), prompts = [];
+  const sessions = new Map(), history = new Map(), subscribers = new Set(), prompts = [], toolHooks = [];
   let clock = 1_800_000_000_000, count = 0;
   const world = {
+    // A tool call OpenCode 2 makes: every copy of the plugin serving this process sees it.
+    tool(type, event) {
+      for (const hook of toolHooks.filter((h) => h.type === type)) hook.callback(event);
+    },
     prompts,
     session(id, directory, extra = {}) {
       const at = ++clock;
@@ -115,6 +120,13 @@ function service() {
             };
           },
         },
+        tool: {
+          async hook(type, callback) {
+            const registration = { type, callback };
+            toolHooks.push(registration);
+            return { dispose: async () => { const at = toolHooks.indexOf(registration); if (at >= 0) toolHooks.splice(at, 1); } };
+          },
+        },
         session: {
           async list(input) {
             const data = [...sessions.values()]
@@ -163,7 +175,7 @@ test("OpenCode 2 hands a waiting message to an idle main session of the folder i
   leave(channel, "ses_a", "m-a2", "Then review it", 2);
   for (const id of ["ses_busy", "ses_child", "ses_undo", "ses_far"]) leave(channel, id, "m-" + id, "Hello " + id);
   // Each folder OpenCode serves loads the plugin; two copies serve the same one.
-  const stops = [setup(world.ctx("/repo")), setup(world.ctx("/repo")), setup(world.ctx("/other"))];
+  const stops = [await setup(world.ctx("/repo")), await setup(world.ctx("/repo")), await setup(world.ctx("/other"))];
 
   await look();
   // Each copy names the main sessions of its own folder, newest first.
@@ -206,7 +218,7 @@ test("OpenCode 2's turn names the message that started it and carries its reply"
   world.session("ses_a", "/repo");
   leave(channel, "ses_a", "m-a1", "Port the parser");
   // A copy that did not hand it over records the same turn.
-  const stops = [setup(world.ctx("/repo")), setup(world.ctx("/repo")), setup(world.ctx("/other"))];
+  const stops = [await setup(world.ctx("/repo")), await setup(world.ctx("/repo")), await setup(world.ctx("/other"))];
   await look();
   await world.run("ses_a", reply("Ported."));
   const [record] = records(data);
@@ -236,7 +248,7 @@ test("OpenCode 2 records a turn that took a message and failed or was stopped as
   world.session("ses_c", "/repo");
   leave(channel, "ses_a", "m-a1", "Port the parser");
   leave(channel, "ses_b", "m-b1", "Review it");
-  const stop = setup(world.ctx("/repo"));
+  const stop = await setup(world.ctx("/repo"));
   await look();
   await world.run("ses_a", reply("", { finish: "error", error: { type: "provider" } }), "session.execution.failed");
   await world.run("ses_b", undefined, "session.execution.interrupted", { reason: "user" });
@@ -253,6 +265,51 @@ test("OpenCode 2 records a turn that took a message and failed or was stopped as
   await look();
   await world.run("ses_c", undefined, "session.execution.interrupted", { reason: "shutdown" });
   assert.equal(records(data).some((r) => r.sessionID === "opencode:ses_c"), false);
+  await stop();
+});
+
+test("OpenCode 2 notes a call to Agent HUD's MCP tool, so the session is known as its sender", async (t) => {
+  mock.timers.enable({ apis: ["setInterval"] });
+  t.after(() => mock.timers.reset());
+  const { setup, channel } = await plugin();
+  const world = service();
+  world.session("ses_a", "/repo");
+  const stop = await setup(world.ctx("/repo"));
+  const calls = () => read(path.join(channel, "calls", String(process.pid)));
+  world.tool("execute.before", {
+    tool: "agent-hud_send_message", sessionID: "ses_a", callID: "call-1", input: { text: "hi" },
+  });
+  assert.equal(calls().length, 1);
+  assert.equal(calls()[0].sessionId, "opencode:ses_a");
+  assert.equal(calls()[0].tool, "send_message");
+  world.tool("execute.after", { tool: "agent-hud_send_message", sessionID: "ses_a", callID: "call-1" });
+  assert.equal(calls().length, 0);
+  // A tool that is not Agent HUD's is left alone.
+  world.tool("execute.before", { tool: "bash", sessionID: "ses_a", callID: "call-2", input: {} });
+  assert.equal(calls().length, 0);
+  await stop();
+});
+
+test("OpenCode 2 records a turn while it runs, and its end replaces it", async (t) => {
+  mock.timers.enable({ apis: ["setInterval"] });
+  t.after(() => mock.timers.reset());
+  const { setup, data } = await plugin();
+  const world = service();
+  world.session("ses_a", "/repo");
+  world.add("ses_a", { type: "user", id: "msg_user", text: "Port the parser" });
+  const stop = await setup(world.ctx("/repo"));
+  await flush();
+  world.emit("session.execution.started", "ses_a");
+  await flush();
+  const [running] = records(data);
+  assert.equal(running.state, "running");
+  assert.equal(running.turnID, "msg_user");
+  await world.run("ses_a", reply("Ported."));
+  const [completed] = records(data);
+  assert.equal(records(data).length, 1);
+  assert.equal(completed.state, "completed");
+  assert.equal(completed.turnID, "msg_user");
+  assert.equal(completed.message, "Ported.");
   await stop();
 });
 

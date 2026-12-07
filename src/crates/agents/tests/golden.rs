@@ -3246,8 +3246,10 @@ fn opencode_record() -> Value {
         "version": 1,
         "sessionID": "opencode:ses_1",
         "turnID": "msg_1",
+        "state": "completed",
         "startedAtMs": NOW_MS - 8_000,
         "completedAtMs": NOW_MS,
+        "observedAtMs": NOW_MS,
         "title": "Refactor the parser",
         "workspace": "/Users/me/project",
         "model": "gpt-5",
@@ -3443,10 +3445,15 @@ fn observations(golden: &mut Golden) {
         ("pi/non-object", "pi", json!([1])),
         ("opencode/completed", "opencode", opencode_record()),
         (
-            "opencode/state-ignored",
+            "opencode/running",
+            "opencode",
+            with(opencode_record(), "state", json!("running")),
+        ),
+        (
+            "opencode/ended",
             "opencode",
             with(
-                with(opencode_record(), "state", json!("running")),
+                with(opencode_record(), "state", json!("ended")),
                 "stopReason",
                 json!("aborted"),
             ),
@@ -3459,16 +3466,12 @@ fn observations(golden: &mut Golden) {
         (
             "opencode/uses-observed-at-only",
             "opencode",
-            with(
-                without(opencode_record(), "completedAtMs"),
-                "observedAtMs",
-                json!(NOW_MS),
-            ),
+            without(opencode_record(), "completedAtMs"),
         ),
         (
             "opencode/completed-before-start",
             "opencode",
-            with(opencode_record(), "completedAtMs", json!(NOW_MS - 9_000)),
+            with(opencode_record(), "observedAtMs", json!(NOW_MS - 9_000)),
         ),
         (
             "opencode/session-other-prefix",
