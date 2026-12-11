@@ -73,12 +73,14 @@ pub struct StartConfig {
     pub environment: BTreeMap<String, String>,
 }
 impl StartConfig {
-    /// How a message reaches Codex's queue when no shared daemon runs: the
-    /// Codex this computer starts sessions with, in the environment it starts
-    /// them in.
+    /// The Codex a message goes through (`codex::hand`): a Codex looked for
+    /// at each use, the apps' own copies first
+    /// (`QueueRoute::programs`), in the environment it starts sessions in.
+    /// None when no Codex is here now.
     pub fn codex_queue(&self) -> Option<QueueRoute> {
+        self.codex()?;
         Some(QueueRoute {
-            executable: self.codex()?,
+            executable: self.codex_executable.clone(),
             environment: environment(self),
             applications: self.codex_applications(),
         })
@@ -147,6 +149,9 @@ pub struct SessionStarts {
     kap: Option<super::kap::KapDriver>,
     /// What Agent HUD has closed; tests of closed code open it.
     access: Access,
+    /// Whether the Antigravity app runs, while tests look for apps in
+    /// fixture folders (`applications`); otherwise its process says.
+    antigravity_app: bool,
 }
 impl SessionStarts {
     pub fn new(config: StartConfig, receipts: PathBuf) -> Result<Self> {
@@ -181,6 +186,7 @@ impl SessionStarts {
             acp: None,
             kap: None,
             access: Access::BUILT_IN,
+            antigravity_app: false,
         })
     }
     /// Harness sessions start through Agent HUD's plugin and the folder it

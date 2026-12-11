@@ -19,6 +19,7 @@
 //! is delivered or withdrawn.
 mod act;
 mod look;
+mod rejoin;
 mod send;
 mod store;
 mod told;
@@ -239,7 +240,7 @@ impl Messaging {
 pub(crate) fn proves_unsent(receipt: &delivery::Receipt, refusals: bool) -> bool {
     match undelivered::code(receipt) {
         Some(undelivered::REFUSED) => refusals,
-        Some(undelivered::CLIENT_CLOSED) => true,
+        Some(undelivered::CLIENT_CLOSED | undelivered::NOT_STARTED_HERE) => true,
         _ => never_tried(receipt),
     }
 }

@@ -1,15 +1,20 @@
 //! When the CLI's `/usage` (`cli`) is run, and what it said last.
 //!
-//! It is never polled. Each run makes Antigravity refresh the quota on its
-//! servers, and Google publishes no interval at which that is safe: it
-//! advises against running it unattended on a timer, and calls running it
-//! when the person presses Refresh reasonable
+//! By default it runs only when the person presses Refresh. Each run makes
+//! Antigravity refresh the quota on its servers, and Google publishes no
+//! interval at which that is safe: it advises against running it unattended
+//! on a timer, and calls running it when the person presses Refresh
+//! reasonable
 //! (<https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602>).
-//! And any `agy` that starts can disturb one at work (`routes::AGY`). So it
-//! runs only when the person asks for a reading. In between, the last one
-//! stands as old as it is. Agent HUD keeps it in its own folder, so a restart
-//! does not run the command again.
-use crate::account::{Host, Occasion, Reading, Unread};
+//! And any `agy` that starts can disturb one at work (`routes::AGY`). The
+//! person may still give it a step of its own (`pace::ANTIGRAVITY_USAGE`,
+//! owner 2026-12-09), Settings saying why it is off by default. While it is
+//! the way Antigravity is read, the provider's schedule follows that step
+//! and its spread (`pace::clock_of_reading`); the command runs at a reading
+//! a whole step after it last ran. In
+//! between, the last reading stands as old as it is. Agent HUD keeps it in
+//! its own folder, so a restart does not run the command again.
+use crate::account::{pace, Host, Occasion, Reading, Unread};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -35,7 +40,7 @@ fn read_at(
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
-    if host.occasion() == Occasion::Asked {
+    if host.occasion() == Occasion::Asked || due(&memo, host.pace(pace::ANTIGRAVITY_USAGE), now) {
         match super::cli::read(host, executable) {
             Ok(reading) => {
                 memo = json!({
@@ -48,6 +53,8 @@ fn read_at(
             // The last good reading outlives a failed run.
             Err(reason) => memo["failed"] = json!(reason),
         }
+        // When it last ran, failed or not.
+        memo["tried"] = json!(now.to_rfc3339());
         // Unwritten, the reading is shown until the next scheduled one.
         let _ = host.write_own(FILE, memo.to_string().as_bytes());
     }
@@ -60,6 +67,26 @@ fn read_at(
         (None, Some(failure)) => Some(Err(failure)),
         (None, None) => None,
     }
+}
+
+/// Whether `pace` has the command run again, on its own: never while it
+/// reads only on Refresh; else a whole step after it last ran, at once
+/// where it never has, a tenth short of the step. The schedule that reads
+/// it adds the spread.
+fn due(memo: &Value, pace: pace::Pace, now: DateTime<Utc>) -> bool {
+    let Some(every) = pace.interval() else {
+        return false;
+    };
+    let Some(tried) = memo["tried"]
+        .as_str()
+        .or(memo["at"].as_str())
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+    else {
+        return true;
+    };
+    // A tenth short of it, as the reading that runs it started a moment
+    // before it ran last time.
+    now.signed_duration_since(tried) >= Duration::milliseconds((every * 9 / 10).as_millis() as i64)
 }
 
 /// The reading `memo` keeps, its rows dated when it was read. They are

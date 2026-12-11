@@ -11,15 +11,18 @@ use std::{
 impl AccountService {
     pub fn update_sources(&self, snapshot: &Value) {
         let account_homes = homes::configured(&self.context.home, &snapshot["settings"]);
-        let consent = snapshot["settings"][agent_hud_agents::copilot::account::CONSENT] == true;
-        if self.context.copilot_consent.swap(consent, Ordering::AcqRel) != consent {
+        for (provider, setting, flag) in self.context.consents() {
+            let consent = snapshot["settings"][setting] == true;
+            if flag.swap(consent, Ordering::AcqRel) == consent {
+                continue;
+            }
             let mut state = self
                 .shared
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            state.entries.remove("copilot");
-            state.force.insert("copilot".into());
+            state.entries.remove(provider);
+            state.force.insert(provider.into());
         }
         let relays: HashSet<String> = snapshot["settings"][agent_hud_agents::relays::CONSENT]
             .as_array()
@@ -47,6 +50,7 @@ impl AccountService {
         }
         self.update_quota_levels(&snapshot["settings"][agents::account::quota_reading::SETTING]);
         self.update_quota_sources(&snapshot["settings"]);
+        self.update_paces(&snapshot["settings"][agents::account::pace::SETTING]);
         self.update_routes(agents::access::route::all_on());
         let mut enabled: HashSet<String> = snapshot["providers"]
             .as_array()
@@ -250,6 +254,30 @@ impl AccountService {
             state.entries.remove(provider.as_str());
             state.force.insert(provider);
         }
+        self.shared.wake.notify_all();
+    }
+
+    /// Takes the paces the settings name. The worker wakes to count the
+    /// next reading by them; none is dropped or made at once.
+    fn update_paces(&self, setting: &Value) {
+        let paces = agents::account::pace::paces(setting);
+        {
+            let mut held = self
+                .context
+                .paces
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if *held == paces {
+                return;
+            }
+            *held = paces.clone();
+        }
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.paces = paces;
         self.shared.wake.notify_all();
     }
 

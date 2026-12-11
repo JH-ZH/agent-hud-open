@@ -41,32 +41,77 @@ pub(super) fn live_pointer_origin() -> bool {
     false
 }
 
-/// Nothing to rejoin: a HUD here is on every desktop as it is.
-pub(super) fn rejoin_desktops(_window: &tauri::WebviewWindow) {}
+/// A HUD here is on every desktop as it is, but after the displays change
+/// (a screen unplugged, Open #251) Windows can stop showing a topmost window
+/// that is still visible, on screen and drawn: only setting it topmost again
+/// brings it back. So the HUD takes its place over the topmost windows again,
+/// with its glass just under it. A hidden HUD stays hidden.
+pub(super) fn rejoin_desktops(window: &tauri::WebviewWindow) {
+    let Ok(hud) = hwnd(window) else {
+        return;
+    };
+    let raw = hud.0 as isize;
+    let rejoin = move || {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsWindowVisible, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_SHOWWINDOW,
+        };
+        let hud = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
+        // SAFETY: our own window, on the thread that owns it. It is shown
+        // already, so SWP_SHOWWINDOW changes nothing but has it presented
+        // again, as the report's recovery did.
+        unsafe {
+            if !IsWindowVisible(hud).as_bool() {
+                return;
+            }
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            let _ = SetWindowPos(hud, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+        }
+        backdrop::restack(hud);
+    };
+    if let Err(error) = window.run_on_main_thread(rejoin) {
+        eprintln!("Agent HUD topmost: {error}");
+    }
+}
 
 /// Frosted glass (Acrylic) under a piece of the HUD, in a window of its own
-/// just below the HUD's. Answers that the system has it.
+/// just below the HUD's. Answers that the system has it, and false to a
+/// glass asked to move with a tween.
 pub(super) fn lay_glass(
     window: &tauri::WebviewWindow,
     key: String,
     shape: Option<super::glass::GlassShape>,
     dark: bool,
-    _clear: bool,
+    clear: bool,
+    visible: bool,
+    motion: Option<super::glass::GlassMotion>,
 ) -> bool {
     let Ok(hud) = hwnd(window) else {
         return false;
     };
     let raw = hud.0 as isize;
     let scale = window.scale_factor().unwrap_or(1.);
+    // Acrylic lies in a window of its own and can neither wait hidden nor
+    // grow with a tween: a glass asked for hidden, or to grow, is taken away,
+    // and laid when the page shows it where the tween ended.
+    let grows = motion.is_some_and(|motion| motion.from.is_some());
+    let shape = shape.filter(|_| visible && !grows);
+    // Answers false to a glass asked to move: the page then keeps the piece
+    // solid until it lays the glass where the tween ended.
+    let moves = motion.is_some();
     let lay = move || {
         let hud = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
-        backdrop::lay(hud, &key, shape, dark, scale);
+        let glass = crate::shell::accent::Glass {
+            dark,
+            regular: !clear,
+        };
+        backdrop::lay(hud, &key, shape, glass, scale);
     };
     if let Err(error) = window.run_on_main_thread(lay) {
         eprintln!("Agent HUD glass: {error}");
         return false;
     }
-    true
+    !moves
 }
 
 pub(super) fn edge_hud_unsupported() -> Option<&'static str> {

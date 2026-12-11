@@ -190,6 +190,26 @@
   color: var(--muted-foreground);
 }
 
+/* A reading clock's slider (`AgentQuotaPace`): the track under its row, the
+ * ends named beneath it. */
+.settings-pace {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+}
+.settings-pace-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.settings-pace-value {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+
 .settings-segments [data-slot="tabs-list"] {
   height: 26px;
   padding: 2px;
@@ -605,9 +625,6 @@
 .settings-header {
   flex-shrink: 0;
   padding: calc(22px + var(--settings-room)) var(--settings-side) 16px;
-  /* As wide as what scrolls under it, whose scroll bar takes some room. */
-  overflow: hidden;
-  scrollbar-gutter: stable;
 }
 .settings-header h1 {
   margin: 0;
@@ -624,8 +641,9 @@
 .settings-scroll {
   flex: 1;
   min-height: 0;
+  /* Its scroll bar is laid over it and takes no room
+     (use-overlay-scrollbars.ts). */
   overflow: auto;
-  scrollbar-gutter: stable;
   padding: 4px var(--settings-side) 32px;
 }
 

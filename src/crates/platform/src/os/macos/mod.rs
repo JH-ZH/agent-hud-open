@@ -16,9 +16,11 @@ pub(crate) use git::git_command;
 mod app_cookies;
 mod apps;
 mod engines;
+mod holder;
 mod launch_services;
 mod legacy_history;
 mod process;
+pub(crate) use holder::file_holder;
 mod secrets;
 pub(crate) use app_cookies::{app_cookie, app_secret, unseal_safe_storage};
 pub(crate) use apps::{activate_app, app_running, launch_app, ACTIVATES_APPS};
@@ -102,7 +104,7 @@ pub(crate) fn application_places(home: &Path, _env: &Environment, name: &str) ->
 pub(crate) fn bundle_path(id: &str) -> Option<PathBuf> {
     registered_applications(id).into_iter().next()
 }
-pub(crate) use super::unix::{login_shell, same_path, shell_path};
+pub(crate) use super::unix::{same_path, shell_path};
 pub(crate) fn executable_dirs(home: &Path, env: &Environment) -> Vec<PathBuf> {
     let mut dirs = path_entries(env);
     dirs.extend([

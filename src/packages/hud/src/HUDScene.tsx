@@ -15,7 +15,7 @@ import { HUDInstructions } from "./scene/HUDInstructions";
 import { HUDMarkStrip } from "./scene/HUDMarkStrip";
 import { FlightLayer } from "./scene/FlightLayer";
 import type { HUDFlightCommand } from "./scene/flight-queue";
-import { NotchGlow } from "./scene/NotchSurface";
+import { SceneGlow } from "./scene/DockGlow";
 import {
   useHUDDrag,
   type HUDDragPreview,
@@ -25,7 +25,7 @@ import {
   useHUDInteraction,
   type HUDNativePointer,
 } from "./scene/useHUDInteraction";
-import { useHUDLayout } from "./scene/useHUDLayout";
+import { HUD_FONT, useHUDLayout } from "./scene/useHUDLayout";
 import { useSceneConfig } from "./scene/useSceneConfig";
 import { usePanelCommand } from "./scene/usePanelCommand";
 import { useDomTyping } from "./scene/useDomTyping";
@@ -146,7 +146,7 @@ export function HUDScene({
   flights,
   guide,
 }: HUDSceneProps) {
-  const { sourceConfig, config, movable } = useSceneConfig(
+  const { sourceConfig, config, chosenMode, movable } = useSceneConfig(
     supplied,
     dragPreview,
     onDragStart,
@@ -213,6 +213,7 @@ export function HUDScene({
   } = useHUDDrag({
     snapshot,
     sourceConfig,
+    chosenMode,
     notchFrame,
     screen,
     scene,
@@ -264,6 +265,7 @@ export function HUDScene({
     endRects,
     grab,
     light,
+    dockLight,
     fill,
     outline,
     shadow,
@@ -308,7 +310,6 @@ export function HUDScene({
     ends: { view: endView, counts },
   });
 
-  // A Simple dock that rests folds while nothing needs it.
   const rest = useRest({
     config,
     strip,
@@ -318,7 +319,6 @@ export function HUDScene({
     vendors,
     light,
     reduceMotion,
-    glow: { hidden: glowHidden, colors: glowColors, alert: glowFlash },
     gate: {
       open: open || pinned || state.phase !== "collapsed",
       pointerInside,
@@ -441,8 +441,7 @@ export function HUDScene({
             width: "100%",
             overflow: "hidden",
             isolation: "isolate",
-            fontFamily:
-              '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
+            fontFamily: HUD_FONT,
             color: light ? "#1c1c1e" : "#f2f2f7",
             cursor: dragVisual ? "grabbing" : undefined,
           }}
@@ -459,16 +458,14 @@ export function HUDScene({
             onHeight={setContentHeight}
           />
           <SceneBackdrop>{renderBackdrop}</SceneBackdrop>
-          {config.mode === "notch" && config.glowEnabled && !glowHidden && (
-            <NotchGlow
-              geometry={notchGeometry}
-              config={config}
-              vendors={vendors}
-              colors={glowColors}
-              reduceMotion={reduceMotion}
-              alert={glowFlash}
-            />
-          )}
+          <SceneGlow
+            {...{ config, edge, strip, metrics, rest, vendors, reduceMotion }}
+            notch={notchGeometry}
+            hidden={glowHidden}
+            colors={glowColors}
+            alert={glowFlash}
+            showing={!cardVisible && !dragVisual}
+          />
           <HoverFloor
             frame={cardVisible && pointerInside && !dragging ? heldFrame : null}
             native={Boolean(nativePointer)}
@@ -541,12 +538,13 @@ export function HUDScene({
               metrics={metrics}
               vendors={vendors}
               cardVisible={cardVisible}
-              light={light}
+              light={dockLight}
               marginStyle={marginStyle}
               dragVisual={dragVisual}
               hovered={hovered}
               pointerInside={pointerInside}
               open={open}
+              enclosed={open && !detached}
               sender={sender}
               focusedVendor={focusedVendor}
               botDirections={botDirections}
@@ -572,7 +570,7 @@ export function HUDScene({
             cardVisible={cardVisible}
             showing={Boolean(endView)}
             dragging={dragging}
-            light={light}
+            light={dockLight}
             reduceMotion={reduceMotion}
             nativePointer={nativePointer}
             scene={scene}
@@ -591,7 +589,7 @@ export function HUDScene({
             scene={scene}
             botLogos={config.botLogos}
             reduceMotion={reduceMotion}
-            light={light}
+            light={dockLight}
           />
           <GuideDock
             guide={guide}

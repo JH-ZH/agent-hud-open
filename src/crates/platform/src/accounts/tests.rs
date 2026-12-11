@@ -44,9 +44,11 @@ fn control() -> Control {
         stopped: false,
         force: HashSet::new(),
         asked: HashSet::new(),
+        asking: None,
         enabled: HashSet::new(),
         running: HashSet::new(),
         finished: HashMap::new(),
+        paces: HashMap::new(),
         entries: BTreeMap::new(),
         pages: HashMap::new(),
         account_homes: HashMap::new(),
@@ -1142,6 +1144,38 @@ fn changing_pis_quota_reading_reads_codex_again() {
 }
 
 #[test]
+fn grok_bot_consent_is_separate_and_rechecks_the_bot_in_both_directions() {
+    use agents::account::Host;
+    let directory = tempfile::tempdir().unwrap();
+    let service = AccountService::with_readers(
+        directory.path().join("home"),
+        directory.path().join("data"),
+        HashSet::new(),
+        CollectionGate::default(),
+        &[],
+    )
+    .unwrap();
+    let setting = agents::grok::account::CONSENT;
+    assert!(!service.context.consented(setting));
+    for enabled in [true, false] {
+        service.shared.state.lock().unwrap().entries.insert(
+            "grok-bot",
+            entry(AccountReading::empty("grok-bot"), None, true),
+        );
+        service.update_sources(&json!({
+            "settings": {(setting): enabled},
+            "providers": [{"id":"grok-bot", "enabled":true, "detected":true}],
+            "sessions": [],
+        }));
+        assert_eq!(service.context.consented(setting), enabled);
+        assert!(!service.context.consented(agents::copilot::account::CONSENT));
+        let mut state = service.shared.state.lock().unwrap();
+        assert!(!state.entries.contains_key("grok-bot"));
+        assert!(state.force.remove("grok-bot"));
+    }
+}
+
+#[test]
 fn changing_cursors_quota_reading_reads_cursor_and_grok_bot_again() {
     let directory = tempfile::tempdir().unwrap();
     let service = AccountService::with_readers(
@@ -1298,3 +1332,124 @@ fn a_changed_route_drops_what_the_other_one_read() {
 
 #[path = "quota_sources_tests.rs"]
 mod quota_sources;
+
+#[test]
+fn each_provider_reads_at_its_own_pace_and_a_refresh_is_not_held_back() {
+    use agents::account::pace::{Every, Pace};
+    let mut state = control();
+    let fresh = entry(
+        AccountReading::empty("codex"),
+        Some("2026-12-09T03:00:00Z"),
+        false,
+    );
+    // An hour: the step, no sooner.
+    state.paces.insert(
+        "codex".into(),
+        Pace {
+            every: Every::H1,
+            spread: true,
+        },
+    );
+    let hour = due_after(facts("codex"), &fresh, &state);
+    assert!(hour > Duration::from_secs(3_595) && hour <= Duration::from_secs(3_600));
+    // 15 s: a third of it apart, and the step.
+    state.paces.insert(
+        "codex".into(),
+        Pace {
+            every: Every::S15,
+            spread: false,
+        },
+    );
+    let quick = due_after(facts("codex"), &fresh, &state);
+    assert!(quick > Duration::from_secs(14) && quick <= Duration::from_secs(15));
+    // Only on refresh: no timer, and a turn's end reads nothing.
+    state.paces.insert(
+        "codex".into(),
+        Pace {
+            every: Every::Manual,
+            spread: true,
+        },
+    );
+    state
+        .finished
+        .insert("codex".into(), fresh.attempted_ms + 1);
+    assert!(due_after(facts("codex"), &fresh, &state) > Duration::from_secs(86_400));
+    let restored = entry(
+        AccountReading::empty("codex"),
+        Some("2026-12-09T03:00:00Z"),
+        true,
+    );
+    assert!(due_after(facts("codex"), &restored, &state) > Duration::from_secs(86_400));
+    // A refresh the person asked for reads at once, even just after a reading.
+    state.force.insert("codex".into());
+    state.asked.insert("codex".into());
+    assert_eq!(due_after(facts("codex"), &fresh, &state), Duration::ZERO);
+    // One a setting forced keeps the spacing.
+    state.asked.clear();
+    let forced = due_after(facts("codex"), &fresh, &state);
+    assert!(forced > Duration::from_secs(59) && forced <= Duration::from_secs(60));
+}
+
+#[test]
+fn rows_read_through_agy_usage_go_stale_by_their_own_pace() {
+    use agents::account::pace::{Every, Pace, ANTIGRAVITY_USAGE};
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path().join("data");
+    let service = AccountService::with_readers(
+        data.clone(),
+        data,
+        HashSet::new(),
+        CollectionGate::default(),
+        &[],
+    )
+    .unwrap();
+    let now = chrono::Utc::now();
+    let ago = |minutes| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+    let usage = json!({"id": "usage"});
+    let quota = |at: String| json!({"id":"q","source":"antigravity_cli","observedAt":at,"usedPercent":20,"status":"normal","readFrom":usage});
+    let status = |minutes| {
+        let mut reading = AccountReading::empty("antigravity");
+        reading.account = Some(
+            json!({"id":"a","source":"antigravity_cli","checkedAt":ago(minutes),"readFrom":usage}),
+        );
+        reading.quotas = vec![quota(ago(minutes))];
+        {
+            let mut state = service.shared.state.lock().unwrap();
+            state.enabled.insert("antigravity".into());
+            state.entries.insert(
+                "antigravity",
+                entry(reading, Some(&now.to_rfc3339()), false),
+            );
+        }
+        service.projection().quotas[0]["status"].clone()
+    };
+    // Five minutes and its spread, read six minutes ago: still fresh.
+    service.shared.state.lock().unwrap().paces.insert(
+        ANTIGRAVITY_USAGE.into(),
+        Pace {
+            every: Every::M5,
+            spread: true,
+        },
+    );
+    assert_eq!(status(6), "normal");
+    assert_eq!(status(9), "stale");
+    // Only on refresh: never by its age.
+    service.shared.state.lock().unwrap().paces.clear();
+    assert_eq!(status(60), "normal");
+}
+
+#[test]
+fn a_refresh_asks_only_for_what_the_worker_reads() {
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path().join("data");
+    let service = AccountService::with_readers(
+        data.clone(),
+        data,
+        HashSet::from(["pi".to_owned()]),
+        CollectionGate::default(),
+        &[],
+    )
+    .unwrap();
+    service.refresh();
+    assert!(service.projection().asking.is_empty());
+}

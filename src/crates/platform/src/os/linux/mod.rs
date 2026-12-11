@@ -14,7 +14,9 @@ use std::{
 mod git;
 pub(crate) use git::git_command;
 mod apps;
+mod holder;
 mod process;
+pub(crate) use holder::file_holder;
 mod secrets;
 pub(crate) use apps::{activate_app, app_running, launch_app, ACTIVATES_APPS};
 pub(crate) use process::{
@@ -114,7 +116,7 @@ pub(crate) fn application_places(home: &Path, env: &Environment, name: &str) -> 
 pub(crate) fn bundle_path(_id: &str) -> Option<PathBuf> {
     None
 }
-pub(crate) use super::unix::{login_shell, same_path, shell_path};
+pub(crate) use super::unix::{same_path, shell_path};
 pub(crate) fn registered_bundle(_id: &str) -> bool {
     false
 }

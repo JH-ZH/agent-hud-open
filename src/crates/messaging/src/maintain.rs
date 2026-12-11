@@ -19,7 +19,7 @@ impl Messaging {
         let mut planned = Vec::new();
         // Until a call names the sessions, as after the app opens, none reads
         // loaded: a waiting message would seem stuck.
-        if self.holding() {
+        if self.holding() || self.rejoining(now) {
             clients.add_targets(sessions_targets(host.snapshot));
         }
         // While agent messages are off, only what the person has goes on.
@@ -56,7 +56,7 @@ impl Messaging {
         if changed {
             self.journal.save();
         }
-        self.release_after_a_stop(host);
+        self.plan_rejoins(host, now, &mut planned);
         self.plan_told(host, now, &mut planned);
         self.plan_wakes(host, now, &mut planned);
         planned

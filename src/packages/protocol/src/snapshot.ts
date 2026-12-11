@@ -98,6 +98,9 @@ export interface Snapshot {
   islandEvents?: { revision: number; items: IslandEvent[] };
   schemaVersion: 1;
   generatedAt: string;
+  /** The providers the person asked to read again (Refresh) that are not
+   * read yet; the panel's refresh turns until none is left. */
+  accountsAsking?: string[];
   /** Changes when the persisted usage facts or canonical selection change. */
   statisticsRevision?: number;
   /** Changes when session facts, canonical selection or rolling scope membership change. */
@@ -168,8 +171,6 @@ export type NativeMethod =
   | "brand_rows"
   | "set_agent_switch"
   | "set_agent_engine"
-  | "codex_daemon"
-  | "start_codex_daemon"
   | "set_api_profile"
   | "set_provider"
   | "answer_request"

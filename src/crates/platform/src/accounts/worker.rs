@@ -10,7 +10,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{atomic::Ordering, Arc, PoisonError},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 /// UsageRefresh.accountStepBudget: after this long of back-to-back readings the
@@ -96,6 +96,7 @@ pub(super) fn run(
                         // during I/O remains pending for the next permitted pass.
                         state.force.remove(selected.0);
                         let asked = state.asked.remove(selected.0);
+                        state.asking = asked.then_some(selected.0);
                         break Job::Account(
                             selected.0,
                             selected.1,
@@ -191,6 +192,7 @@ pub(super) fn run(
             if state.stopped {
                 return;
             }
+            state.asking = None;
             // A removed home must not reappear when its in-flight read completes.
             if state.account_homes.get(selected.0) != selected.2.get(selected.0) {
                 continue;
@@ -200,11 +202,15 @@ pub(super) fn run(
             if on != route() {
                 continue;
             }
-            let spread = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .subsec_nanos() as u64
-                % 61;
+            // The next reading's spread, within the pace of the way it read.
+            let empty = agents::account::Reading::empty(selected.1.id);
+            let read = result
+                .as_ref()
+                .ok()
+                .or(state.entries.get(selected.1.id).map(|entry| &entry.reading))
+                .unwrap_or(&empty);
+            let pace = super::schedule::pace_of(&state.paces, selected.1.id, read);
+            let spread = agents::account::pace::draw(pace).as_secs();
             settle(
                 &mut state.entries,
                 selected.1,

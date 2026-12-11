@@ -797,13 +797,15 @@ fn past_the_most_kept_a_message_is_refused() {
     assert_eq!(sent["waitsForUser"], Value::Null, "{sent}");
     assert!(!sent["reason"].as_str().unwrap().contains("waits in"));
     assert!(world.last_flight().falls);
-    // One its client turns down says why as well.
-    world.codex.1.store(true, AtomicOrdering::SeqCst);
+    // One its client cannot take says why as well.
     let steer = json!({"to":CODEX,"text":"Stop","delivery":"steer"});
     let sent = world.call(Some(("claude", CLAUDE)), "send_message", steer);
     assert_eq!(sent["state"], "refused", "{sent}");
     let reason = sent["reason"].as_str().unwrap();
-    assert!(reason.contains("no turn in progress"), "{reason}");
+    assert!(
+        reason.contains("can only be steered or stopped"),
+        "{reason}"
+    );
     assert_eq!(world.files(), 100);
 }
 
@@ -897,44 +899,71 @@ fn an_antigravity_refusal_kept_by_todays_rules_is_offered_after_a_restart() {
     assert_eq!(world.messaging.journal.find(&id).unwrap().state, "held");
 }
 
-/// The person's click is the person asking for the steer, so a Codex turn
-/// is offered one as any other (Open #86): labelled, and only once.
+/// A message held because its Claude Code session could not be reached goes
+/// in by itself once that session's plugin checks in again, once, and its
+/// passes still count from its sender's (Open #239).
 #[test]
-fn a_codex_turn_is_offered_a_steer_and_it_goes_in_labelled_once() {
-    let mut world = World::on();
-    world.codex.1.store(true, AtomicOrdering::SeqCst);
-    let steer = json!({"to":CODEX,"text":"Stop: it is v2","delivery":"steer"});
-    let sent = world.call(Some(("claude", CLAUDE)), "send_message", steer);
-    assert_eq!(sent["waitsForUser"], true, "{sent}");
+fn a_message_to_a_session_that_comes_back_goes_in_by_itself() {
+    let mut world = World::new(Preferences {
+        enabled: true,
+        limit: Some(5),
+        ..every_message_asks()
+    });
+    let sent = world.send(("claude", CLAUDE), QUIET, "Take the next task");
+    waits(&sent, "not loaded");
     let id = sent["id"].as_str().unwrap().to_owned();
-    assert!(!world.shown()[0]["actions"]
-        .as_array()
-        .unwrap()
-        .contains(&json!("steer")));
-    // A turn starts in a Codex that has the thread open.
-    world.codex.1.store(false, AtomicOrdering::SeqCst);
-    world.state(CODEX, "running");
-    let locks = world.fixture.home().join(".codex/thread-writer-locks");
-    std::fs::create_dir_all(&locks).unwrap();
-    let lock = std::fs::File::create(locks.join(format!("{CODEX}.lock"))).unwrap();
-    lock.lock().unwrap();
+    assert_eq!(world.shown()[0]["code"], "unreachable");
+    world.maintain(SENT + 5 * SECOND);
+    assert_eq!(world.stage(&id), Some(Stage::Parked), "still away");
+    assert!(
+        world.messaging.rejoining(SENT + 5 * SECOND),
+        "the look goes on for it"
+    );
+
+    world.check_in(QUIET);
+    world.maintain(SENT + 10 * SECOND);
+    let words = world.claude_words(QUIET, &id);
+    assert!(words.contains("Take the next task"), "{words}");
+    assert!(world.shown().is_empty(), "its session takes it once idle");
+    let kept = world.record(&id);
+    assert_eq!((&*kept.state, kept.count), ("queued", 1));
+    // A second look sends nothing more.
+    world.maintain(SENT + 15 * SECOND);
+    let folder = world.channel.join(format!("prompts/{QUIET}"));
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+}
+
+#[test]
+fn a_message_a_day_old_waits_for_the_person_when_its_session_comes_back() {
+    let mut world = World::on();
+    let sent = world.send(("claude", CLAUDE), QUIET, "Take the next task");
+    let id = sent["id"].as_str().unwrap().to_owned();
+    world.check_in(QUIET);
+    world.maintain(SENT + 24 * 60 * 60 * SECOND);
+    assert_eq!(world.stage(&id), Some(Stage::Parked));
+    assert!(!world
+        .channel
+        .join(format!("prompts/{QUIET}/{id}.json"))
+        .exists());
     assert_eq!(
         world.shown()[0]["actions"],
-        json!(["steer", "queue", "open", "cancel"])
+        json!(["queue", "open", "cancel"])
     );
-    let before = world.codex.0.lock().unwrap().len();
-    world.act(&id, "steer", SENT).unwrap();
-    let sent = world.codex.0.lock().unwrap().clone();
-    assert_eq!(sent.len(), before + 1);
-    let last = sent.last().unwrap();
-    assert_eq!(last.operation, Operation::Steer);
-    assert!(last.text.starts_with("[Agent HUD"), "{}", last.text);
-    assert!(
-        last.text.contains("into your current turn"),
-        "{}",
-        last.text
-    );
-    assert!(world.shown().is_empty());
-    assert!(world.act(&id, "steer", SENT).is_err());
-    assert_eq!(world.codex.0.lock().unwrap().len(), before + 1);
+}
+
+#[test]
+fn a_message_past_the_limit_waits_for_the_person_when_its_session_comes_back() {
+    let mut world = World::at_the_limit();
+    world.send(("claude", CLAUDE), CODEX, "Review this");
+    let words = world.codex.0.lock().unwrap()[0].text.clone();
+    world.transcripts.prompt(CODEX, "x1", &words);
+    let sent = world.send(("codex", CODEX), QUIET, "Two nits");
+    let id = sent["id"].as_str().unwrap().to_owned();
+    world.check_in(QUIET);
+    world.maintain(SENT + 10 * SECOND);
+    assert_eq!(world.stage(&id), Some(Stage::Parked));
+    assert!(!world
+        .channel
+        .join(format!("prompts/{QUIET}/{id}.json"))
+        .exists());
 }

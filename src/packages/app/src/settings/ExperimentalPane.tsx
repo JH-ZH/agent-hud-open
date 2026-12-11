@@ -22,8 +22,8 @@ export function ExperimentalPane({
     t = useT();
   const { fadeSlide } = displayControls({ config, update, t });
   const bubble = config.clipboardBubble;
-  // Glass is on trial here, for every screen, until it has been tried
-  // through on every system.
+  // The window lab, for trying the system's glass; the glass itself is in
+  // Display.
   const glass = useGlassAvailable();
   return (
     <Page>
@@ -53,14 +53,9 @@ export function ExperimentalPane({
       </Section>
       {glass && (
         <Section title={t("Glass")}>
-          <ToggleRow
-            title={glass === "liquid" ? t("Liquid glass") : t("Frosted glass")}
-            subtitle={t(
-              "Glass behind the HUD and the Statistics window where they are see-through. Off, they are simply see-through.",
-            )}
-            checked={config.clearGlass}
-            change={(value) => update({ clearGlass: value })}
-          />
+          {/* Either of the glass's two styles, never a mix: Liquid Glass's
+              on a Mac, Acrylic tinted with the look or nearly not on
+              Windows. */}
           <GlassLabRow t={t} />
         </Section>
       )}

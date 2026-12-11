@@ -66,7 +66,8 @@ pub(crate) fn open_initial(
 ) -> Result<(), String> {
     if let Some(config) = config {
         let builder = WebviewWindowBuilder::from_config(app, config).map_err(|e| e.to_string())?;
-        let window = build(app, builder)?;
+        // Settings' toolbar is in its title bar, as Statistics' is.
+        let window = build(app, crate::shell::toolbar_chrome(builder))?;
         if config.visible {
             window.show().map_err(|e| e.to_string())?;
         }
@@ -144,16 +145,21 @@ pub(crate) enum Ground {
     /// with no glass behind it (where the native ground is clear or solid
     /// only, as on Windows).
     Painted,
+    /// Windows' Acrylic is behind the page, tinted with the look's own light
+    /// or dark, and the page lays the ground's colour over it. Apart from
+    /// Glass because the page's rules for it are Windows' own.
+    Acrylic,
 }
 
 /// `laid`: the page lays the ground's colour itself; `glass`: the system's
-/// glass is what lies under it.
-fn ground(transparency: f64, laid: bool, glass: bool) -> Ground {
+/// glass that lies under it ("liquid" or "frosted"), if any.
+fn ground(transparency: f64, laid: bool, glass: Option<&str>) -> Ground {
     match (transparency > 0., laid, glass) {
         (false, _, _) => Ground::Solid,
         (true, false, _) => Ground::Clear,
-        (true, true, true) => Ground::Glass,
-        (true, true, false) => Ground::Painted,
+        (true, true, Some("frosted")) => Ground::Acrylic,
+        (true, true, Some(_)) => Ground::Glass,
+        (true, true, None) => Ground::Painted,
     }
 }
 
@@ -167,6 +173,7 @@ pub(crate) fn window_appearance(
     theme: String,
     transparency: Option<f64>,
     clear: Option<bool>,
+    style: Option<String>,
 ) -> Result<Ground, String> {
     if !matches!(
         window.label(),
@@ -180,12 +187,20 @@ pub(crate) fn window_appearance(
         return Err("A resolved light or dark appearance is required".into());
     }
     let transparency = window_transparency(window.label(), transparency);
+    // The glass's style: the regular glass, or the clear one (the default),
+    // Liquid Glass's two on a Mac, Acrylic tinted or nearly not on Windows.
+    let regular = match style.as_deref() {
+        None | Some("clear") => false,
+        Some("regular") => true,
+        Some(_) => return Err("A glass style is regular or clear".into()),
+    };
     let laid = window.label() == "statistics"
         && crate::shell::window_ground(
             &window,
             transparency > 0.,
             theme == "dark",
             clear.unwrap_or(false),
+            regular,
         );
     // Where the page lays the colour, over glass or not, the native ground
     // is clear.
@@ -195,7 +210,7 @@ pub(crate) fn window_appearance(
         false,
         if laid { 1. } else { transparency },
     )?;
-    let glass = clear.unwrap_or(false) && crate::shell::glass_available().is_some();
+    let glass = crate::shell::glass_available().filter(|_| clear.unwrap_or(false));
     Ok(ground(transparency, laid, glass))
 }
 
@@ -205,6 +220,14 @@ pub(crate) fn window_appearance(
 #[tauri::command]
 pub(crate) fn glass_available() -> Option<&'static str> {
     crate::shell::glass_available()
+}
+
+/// How tinted the person has set the system's own Liquid Glass, from 0 (its
+/// clearest) to 1 (fully tinted), for the HUD's glass to start as see-through
+/// as theirs; none where the system keeps no such setting.
+#[tauri::command]
+pub(crate) fn system_glass_tint() -> Option<f64> {
+    crate::shell::glass_tint().map(|tint| tint.clamp(0., 1.))
 }
 
 #[cfg(test)]

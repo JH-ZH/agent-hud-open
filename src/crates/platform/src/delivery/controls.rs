@@ -1,9 +1,9 @@
 //! What a person may do to a session's turn in progress from a page or a
 //! phone: put words into it (steer) and stop it, by what its client takes
-//! now. A Claude Code session takes neither from outside; Codex's desktop
-//! app takes a steer but no stop.
+//! now. Neither Claude Code nor Codex takes either from outside: Codex
+//! takes messages only through its queue, and its turns are stopped and
+//! steered in the program that has it open (`codex_holding`).
 use super::*;
-use std::sync::PoisonError;
 
 /// Whether a turn in progress takes a steer, and a stop, now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,25 +17,6 @@ impl LocalClients {
     /// running session; a stop or steer is checked again when it comes.
     pub fn turn_controls(&self, provider: Provider, session: &str) -> TurnControls {
         match provider {
-            Provider::Codex => {
-                let thread = self
-                    .targets
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .iter()
-                    .find(|target| target.provider == provider && target.session_id == session)
-                    .and_then(|target| target.thread_id.clone())
-                    .unwrap_or_else(|| session.to_owned());
-                // A thread its command line's daemon holds takes both, with
-                // or without a terminal on it; one the desktop app holds
-                // takes a steer only.
-                let daemon = self.codex.daemon_holds(&self.paths.codex_data, &thread);
-                let open = codex::thread_open(&self.paths.codex_data, &thread);
-                TurnControls {
-                    steer: open && self.codex_takes_steer(),
-                    stop: daemon,
-                }
-            }
             Provider::Antigravity => {
                 let takes = self.antigravity_takes_steer(session);
                 TurnControls {
@@ -56,5 +37,57 @@ impl LocalClients {
             },
             _ => TurnControls::default(),
         }
+    }
+}
+
+/// Who has a session open now, asked when the person wants to know (a mark
+/// on a session's page) or when a stop or steer comes: never on every pass,
+/// since naming a holder looks at the processes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Holding {
+    /// Nothing has it open: a message runs at once, in `codex exec resume`
+    /// or the desktop app.
+    Nobody,
+    /// Agent HUD runs it itself (`codex exec resume`).
+    AgentHud,
+    /// Another program has it open, named where known: it takes messages
+    /// from the queue, and its turns are stopped and steered there.
+    Elsewhere(Option<String>),
+}
+
+impl LocalClients {
+    /// Who has Codex session `session` open now.
+    pub fn codex_holding(&self, session: &str) -> Holding {
+        let data = &self.paths.codex_data;
+        if !valid_uuid(session) || !codex::thread_open(data, session) {
+            return Holding::Nobody;
+        }
+        let lock = data
+            .join("thread-writer-locks")
+            .join(format!("{session}.lock"));
+        match crate::os::file_holder(&lock) {
+            Some(name) if name == crate::os::OURS => Holding::AgentHud,
+            name => Holding::Elsewhere(name),
+        }
+    }
+
+    /// A stop or a steer of a Codex turn, refused naming the program that
+    /// has it open: Codex's turns are stopped and steered only there.
+    pub(super) fn codex_turn_refused(&self, request: &SendRequest) -> Option<Failure> {
+        let turn = matches!(request.operation, Operation::Steer | Operation::Interrupt);
+        (request.provider == Provider::Codex && turn)
+            .then(|| Failure::Rejected(self.codex_holding(&request.session_id).turn_refused()))
+    }
+}
+
+impl Holding {
+    /// The code a stop or a steer of this session's turn is refused with,
+    /// naming who has it open.
+    pub fn turn_refused(&self) -> String {
+        undelivered::turn_elsewhere(match self {
+            Self::Elsewhere(name) => name.as_deref(),
+            Self::AgentHud => Some(crate::os::OURS),
+            Self::Nobody => None,
+        })
     }
 }

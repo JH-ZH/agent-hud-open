@@ -153,11 +153,15 @@ function AppContent({
   };
   const glowHidden = presentation?.glowHidden ?? false;
   const hudVisible = snapshot?.settings.hudVisible !== false;
-  const theme = useWindowTheme(snapshot, store, monitors, surface, statistics);
-  // SettingsWindow still takes Chinese or not.
-  const sourceMenu = (
-    <SourceMenu statistics={statistics} hudVisible={hudVisible} act={act} />
+  const { theme, ink } = useWindowTheme(
+    snapshot,
+    store,
+    monitors,
+    surface,
+    statistics,
   );
+  // SettingsWindow still takes Chinese or not.
+  const sourceMenu = <SourceMenu hudVisible={hudVisible} act={act} />;
   const hudGlass = useHUDGlassService(surface);
   const panelServices: PanelServices = {
     footerActions: surface ? footerActions : undefined,
@@ -271,12 +275,12 @@ function AppContent({
       <StatisticsWindow
         snapshot={snapshot}
         theme={theme}
+        ink={ink}
         act={act}
         windowActive={windowActive}
         demo={demo}
         error={error}
         refresh={refresh}
-        sourceMenu={sourceMenu}
       />,
     );
   const settingsProps = snapshot

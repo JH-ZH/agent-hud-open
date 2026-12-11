@@ -87,7 +87,7 @@ impl LocalClients {
                 operations: codex::OPERATIONS.to_vec(),
                 plugin_preparation: false,
                 automatic_installation: false,
-                notice: "Connects to an existing Desktop owner, or a shared CLI daemon on Unix. Windows supports Desktop start/steer and the persistent queue. Desktop interrupt and Windows CLI owner control are unsupported; uncertain submissions are never resent.".into(),
+                notice: "Messages go into Codex's queue, which the Codex holding the thread runs after its current turn; without the desktop app, a thread nothing holds runs it in codex exec. Steering and stopping a turn are unsupported; uncertain submissions are never resent.".into(),
             },
             Capability {
                 provider: Provider::Antigravity,
@@ -114,12 +114,6 @@ impl LocalClients {
             hook_capability(Provider::Pi),
             hook_capability(Provider::OpenCode),
         ]
-    }
-    /// Whether a Codex app or daemon that takes a steer answers now: the
-    /// thread being open is not enough when the desktop app no longer
-    /// listens on its owner socket (#178).
-    pub fn codex_takes_steer(&self) -> bool {
-        self.codex.steer_owner(&self.paths.codex_data)
     }
     /// Whether DeepSeek Harness session `session_id` runs a plugin that takes
     /// a steer; an older one refuses it until Harness restarts.
@@ -192,7 +186,7 @@ impl LocalClients {
                         "DeepSeek Harness plugin is not loaded or its check-in expired",
                     ),
                     Provider::Codex => Cow::Borrowed(
-                        "Known thread; native owner availability is verified at submission",
+                        "Known thread; the message goes into Codex's queue",
                     ),
                     Provider::Antigravity
                         if self.to_server(target.provider, &target.session_id) =>
@@ -319,10 +313,9 @@ mod tests {
     use super::*;
     use agent_hud_agents::Os;
 
-    const POSIX_HOOK_PROVIDERS: [Provider; 6] = [
+    const POSIX_HOOK_PROVIDERS: [Provider; 5] = [
         Provider::Cursor,
         Provider::Trae,
-        Provider::WorkBuddy,
         Provider::ZCode,
         Provider::Qoder,
         Provider::Kimi,
@@ -346,10 +339,10 @@ mod tests {
                     assert!(cap.notice.contains("Windows"), "{}", cap.notice);
                 }
             }
-            for observer in [Provider::Pi, Provider::OpenCode] {
-                let cap = hook_capability_on(observer, os);
-                assert!(cap.supported, "{observer:?} on {os:?}");
-                assert!(cap.automatic_installation, "{observer:?} on {os:?}");
+            for provider in [Provider::Pi, Provider::OpenCode, Provider::WorkBuddy] {
+                let cap = hook_capability_on(provider, os);
+                assert!(cap.supported, "{provider:?} on {os:?}");
+                assert!(cap.automatic_installation, "{provider:?} on {os:?}");
                 assert_eq!(cap.operations, [Operation::Automatic, Operation::Enqueue]);
             }
         }
@@ -365,7 +358,7 @@ mod tests {
         };
         let targets = POSIX_HOOK_PROVIDERS
             .into_iter()
-            .chain([Provider::Pi, Provider::OpenCode])
+            .chain([Provider::Pi, Provider::OpenCode, Provider::WorkBuddy])
             .map(|provider| SessionTarget {
                 provider,
                 session_id: format!("{}:s1", provider.as_str()),

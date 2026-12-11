@@ -64,17 +64,28 @@ fn only_statistics_takes_its_screens_transparency() {
 
 #[test]
 fn a_ground_is_glass_only_while_it_lets_something_through() {
-    assert_eq!(ground(0., false, true), Ground::Solid);
-    assert_eq!(ground(0., true, true), Ground::Solid);
-    assert_eq!(ground(0.2, false, true), Ground::Clear);
-    assert_eq!(ground(0.2, true, true), Ground::Glass);
+    let liquid = Some("liquid");
+    assert_eq!(ground(0., false, liquid), Ground::Solid);
+    assert_eq!(ground(0., true, liquid), Ground::Solid);
+    assert_eq!(ground(0.2, false, liquid), Ground::Clear);
+    assert_eq!(ground(0.2, true, liquid), Ground::Glass);
     assert_eq!(serde_json::to_string(&Ground::Glass).unwrap(), "\"glass\"");
 }
 
 #[test]
+fn windows_acrylic_is_a_ground_of_its_own() {
+    assert_eq!(ground(0.2, true, Some("frosted")), Ground::Acrylic);
+    assert_eq!(ground(0., true, Some("frosted")), Ground::Solid);
+    assert_eq!(
+        serde_json::to_string(&Ground::Acrylic).unwrap(),
+        "\"acrylic\""
+    );
+}
+
+#[test]
 fn a_page_laid_ground_without_glass_is_painted() {
-    assert_eq!(ground(0.2, true, false), Ground::Painted);
-    assert_eq!(ground(0., true, false), Ground::Solid);
+    assert_eq!(ground(0.2, true, None), Ground::Painted);
+    assert_eq!(ground(0., true, None), Ground::Solid);
     assert_eq!(
         serde_json::to_string(&Ground::Painted).unwrap(),
         "\"painted\""

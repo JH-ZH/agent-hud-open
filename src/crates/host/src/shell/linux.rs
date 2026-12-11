@@ -9,6 +9,12 @@ pub(crate) fn install(_app: &tauri::AppHandle) {}
 
 pub(crate) fn window_opened(_window: &tauri::WebviewWindow) {}
 
+/// The system does not say whether a shown window can be seen; shown and not
+/// minimized counts as in sight.
+pub(crate) fn in_sight(_label: &str) -> bool {
+    true
+}
+
 pub(crate) fn windows_changed(_app: &tauri::AppHandle) {}
 
 /// No Dock: Settings opens from the tray menu.
@@ -38,6 +44,7 @@ pub(crate) fn window_ground(
     _see_through: bool,
     _dark: bool,
     _clear: bool,
+    _regular: bool,
 ) -> bool {
     false
 }
@@ -48,7 +55,15 @@ pub(crate) fn glass_available() -> Option<&'static str> {
 }
 
 /// No glass here.
+pub(crate) fn glass_tint() -> Option<f64> {
+    None
+}
+
+/// No glass here.
 pub(crate) fn window_resized(_window: &tauri::WebviewWindow) {}
+
+/// No snap layouts here.
+pub(crate) fn snap_layouts(_window: &tauri::WebviewWindow) {}
 
 pub(crate) fn toolbar_chrome<'a>(
     builder: tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>,

@@ -148,6 +148,7 @@ impl crate::AgentHudCore {
             | "claudeMessages"
             | "deepseekMessages"
             | "readCopilotQuota"
+            | agent_hud_agents::grok::account::CONSENT
             | "liveStatus"
             | "answerInHud"
             | "autoApprove"
@@ -237,6 +238,8 @@ impl crate::AgentHudCore {
             // How far each agent's quota may be read, by agent id (agents
             // `quota_reading::SETTING`).
             "quotaReading" if agent_hud_agents::account::quota_reading::valid(value) => {}
+            // How often each clock reads on its own (agents `pace::SETTING`).
+            "quotaPace" if agent_hud_agents::account::pace::valid(value) => {}
             // The one way a provider's quota is read through, by provider id
             // (agents `ways::SETTING`), and whether its accounts show apart
             // or as one (agents `together::SETTING`).
@@ -365,6 +368,18 @@ mod tests {
         core.apply_setting("quotaDisplay", &json!("consumed"))
             .unwrap();
         assert_eq!(core.settings["quotaDisplay"], "consumed");
+    }
+
+    #[test]
+    fn grok_bot_sign_in_requires_an_explicit_boolean_and_persists() {
+        let home = tempfile::tempdir().unwrap();
+        let mut core = AgentHudCore::new(vec![], home.path().to_owned());
+        let key = agent_hud_agents::grok::account::CONSENT;
+        assert_eq!(core.settings[key], false);
+        assert!(core.apply_setting(key, &json!("true")).is_err());
+        core.apply_setting(key, &json!(true)).unwrap();
+        let reopened = AgentHudCore::new(vec![], home.path().to_owned());
+        assert_eq!(reopened.settings[key], true);
     }
 
     #[test]

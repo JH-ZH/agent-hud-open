@@ -31,8 +31,9 @@ mod pass;
 mod pick_up;
 mod preferences;
 mod reach;
-mod release;
+mod replaces;
 mod send;
+mod send_checks;
 mod sender_commit;
 mod sent;
 mod snapshot;
@@ -42,6 +43,7 @@ mod steer_itself;
 mod tests;
 mod tools;
 mod transcript;
+mod under_way;
 mod user;
 mod wake;
 mod words;
@@ -111,8 +113,8 @@ pub struct Places {
     pub codex_data: PathBuf,
     /// Where Codex's desktop app is looked for.
     pub applications: Vec<PathBuf>,
-    /// Whether a Codex command line is known to queue through when no shared
-    /// daemon runs.
+    /// Whether a Codex is known to queue a message through: the person's
+    /// own, or the copy the desktop app carries.
     pub codex_command: bool,
 }
 

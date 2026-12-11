@@ -21,15 +21,6 @@ pub(crate) fn plain(reason: &str) -> String {
         },
     }
 }
-/// Why a start did not go as asked, as a person and an agent read it: a
-/// client's reason without its wrapping, and no Codex to start in said so.
-pub(crate) fn start_reason(reason: &str, language: Language) -> String {
-    if reason.contains(delivery::NO_CODEX_DAEMON) {
-        words::codex_not_running(language)
-    } else {
-        plain(reason)
-    }
-}
 /// What a sending call answered when it sent `message`, as it stands now;
 /// `waits` when the message waits for the user.
 pub(crate) fn receipt(message: &Message, waits: bool, language: Language) -> Value {
@@ -74,7 +65,7 @@ pub(crate) fn handed(result: Value) -> Value {
     if !result["sessionId"].is_null() {
         answer["sessionId"] = result["sessionId"].clone();
     }
-    for kept in ["id", "replies", "note"] {
+    for kept in ["id", "replies", "note", "replaced"] {
         if !result[kept].is_null() {
             answer[kept] = result[kept].clone();
         }
@@ -132,7 +123,7 @@ pub(crate) fn delivery_code(
 ) -> Option<String> {
     use agent_hud_platform::delivery::undelivered;
     let code = match receipt {
-        Ok(receipt) => undelivered::code(receipt),
+        Ok(receipt) => undelivered::code(receipt).or_else(|| undelivered::waiting_code(receipt)),
         Err(_) => Some(undelivered::APP_PROBLEM),
     };
     code.or((state == "refused").then_some(undelivered::REFUSED))
@@ -154,8 +145,6 @@ pub(crate) fn outcome_code(delivered: &Delivered, state: &str) -> Option<String>
 /// The journal's state and reason for a send's receipt.
 pub(crate) fn send_outcome(
     receipt: &std::result::Result<agent_hud_platform::delivery::Receipt, String>,
-    steer: bool,
-    client: &str,
     language: Language,
 ) -> (&'static str, Option<String>) {
     match receipt {
@@ -168,23 +157,15 @@ pub(crate) fn send_outcome(
         {
             ("refused", Some(words::no_turn_to_steer(language)))
         }
-        // Nothing that takes a steer answers for this Codex thread: say what
-        // the sender can do instead of naming a socket (#178).
-        Ok(receipt)
-            if steer
-                && client == "codex"
-                && receipt.state == DeliveryState::Failed
-                && receipt
-                    .reason
-                    .as_deref()
-                    .is_some_and(|reason| reason.starts_with("Unavailable(")) =>
+        Ok(receipt) => match delivery::undelivered::waiting_code(receipt)
+            .and_then(delivery::undelivered::held_by)
         {
-            ("refused", Some(words::steer_codex_unanswered(language)))
-        }
-        Ok(receipt) => (
-            delivered_or_refused(receipt.state),
-            receipt.reason.as_deref().map(plain),
-        ),
+            Some(holder) => ("queued", Some(words::held_elsewhere(language, holder))),
+            None => (
+                delivered_or_refused(receipt.state),
+                receipt.reason.as_deref().map(plain),
+            ),
+        },
         Err(error) => ("refused", Some(plain(error))),
     }
 }
@@ -193,18 +174,44 @@ pub(crate) fn send_outcome(
 mod tests {
     use super::*;
 
+    /// A message waiting in a session another program holds is queued, with
+    /// words naming that program for its sender and the code for screens.
+    #[test]
+    fn a_message_waiting_in_another_program_says_where() {
+        use agent_hud_platform::delivery::{undelivered, Provider, Receipt};
+        let receipt = |reason: &str| {
+            Ok(Receipt {
+                provider: Provider::Codex,
+                session_id: "s".into(),
+                thread_id: None,
+                request_id: "r".into(),
+                client_request_id: "agent-hud:r".into(),
+                turn_id: None,
+                owner_client_id: None,
+                state: DeliveryState::Queued,
+                at_ms: 0,
+                reason: Some(reason.into()),
+            })
+        };
+        let named = receipt(&undelivered::held_elsewhere(Some("ChatGPT")));
+        let (state, words) = send_outcome(&named, Language::En);
+        assert_eq!(state, "queued");
+        assert!(words
+            .unwrap()
+            .starts_with("ChatGPT has this Codex session open"));
+        assert_eq!(
+            delivery_code(&named, state).as_deref(),
+            Some("heldElsewhere:ChatGPT")
+        );
+        let (_, words) = send_outcome(&receipt("heldElsewhere"), Language::En);
+        assert!(words.unwrap().starts_with("Another program has"));
+        let woken = receipt("Woke the thread in the Codex app");
+        assert_eq!(delivery_code(&woken, "queued"), None);
+    }
+
     #[test]
     fn a_start_reason_reads_as_words_not_as_a_client_error() {
-        let daemon = format!("Unavailable({:?})", delivery::NO_CODEX_DAEMON);
-        let said = start_reason(&daemon, Language::En);
-        assert!(
-            said.starts_with("No session was started: Codex's background service isn't running"),
-            "{said}"
-        );
-        assert!(!said.contains("socket"), "{said}");
-        // It says where to start it.
-        assert!(said.contains("Settings → Messages → Codex"), "{said}");
-        let other = start_reason("Rejected(\"Claude Code refused\")", Language::En);
+        let other = plain("Rejected(\"Claude Code refused\")");
         assert_eq!(other, "Claude Code refused");
     }
 }
