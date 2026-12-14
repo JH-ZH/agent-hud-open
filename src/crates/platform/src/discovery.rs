@@ -372,7 +372,9 @@ mod tests {
         let found = from_files(home, &[]);
         assert_eq!(found["cursor"], ["client-storage", "local-session-files"]);
         assert_eq!(found["droid"], ["configuration-file"]);
-        assert_eq!(found["claude"], ["client-storage", "local-session-files"]);
+        // Claude's discovery names no session folder (its projects are read as
+        // sources), so its own projects only make the storage folder its own.
+        assert_eq!(found["claude"], ["client-storage"]);
     }
 
     #[test]
