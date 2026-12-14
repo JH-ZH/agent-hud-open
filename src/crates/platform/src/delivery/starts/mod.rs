@@ -25,6 +25,7 @@ mod codex_host;
 #[path = "codex_projects_unix.rs"]
 mod codex_host;
 mod commands;
+mod consent;
 mod handoff;
 mod kap;
 mod offers;
@@ -38,13 +39,18 @@ mod workspaces;
 pub use antigravity_cli::installed_agy;
 pub(crate) use antigravity_cli::read_head;
 pub use choices::{AppChoices, ClientChoices, PermissionLevel};
+pub(super) use clients::CLAUDE_CLI_NEEDED;
 use commands::client_environment;
-pub(super) use commands::environment;
+#[cfg(test)]
+use commands::own_program;
+pub(super) use commands::{environment, plan};
+pub use consent::{failure_words, refusal_code, BYPASS_UNCONSENTED};
+pub(super) use handoff::started_jobs;
 pub use handoff::ClaudeMove;
 #[cfg(test)]
 pub(super) use offers::started;
 pub use offers::KeptRefusal;
-pub use request::{OfferedLevel, StartApp, StartOffer, StartReceipt, StartRequest};
+pub use request::{OfferedLevel, StartApp, StartOffer, StartReceipt, StartRequest, Unstarted};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,15 +91,6 @@ impl StartConfig {
             applications: self.codex_applications(),
         })
     }
-    /// Claude Code's command line now, as the install record has it: the
-    /// path set in Settings, else looked for at this use. A fixed one, as
-    /// tests give, is the only one; an empty fixed path says there is none.
-    pub fn claude(&self) -> Option<PathBuf> {
-        match &self.claude_executable {
-            Some(fixed) => (!fixed.as_os_str().is_empty()).then(|| fixed.clone()),
-            None => crate::os::find_engine(&self.home, &client_environment(self), "claude"),
-        }
-    }
     /// Codex's command line now, looked for at this use, so the path set in
     /// Settings, one an update moved (a Windows Store package's folder names
     /// its version) or one installed later is found without a restart
@@ -124,6 +121,9 @@ pub enum HandoffCheck {
 /// `startFolders` does not repeatedly enumerate processes, shortcuts and
 /// Windows Store packages.
 const DESKTOP_CACHE_TTL: Duration = Duration::from_secs(60);
+
+/// Looks for a client's command line by the name its descriptor gives.
+pub(super) type Finds = fn(&StartConfig, &str) -> Option<PathBuf>;
 
 pub struct SessionStarts {
     config: StartConfig,
@@ -194,6 +194,19 @@ impl SessionStarts {
     pub fn with_deepseek_channel(mut self, channel: Option<DeepSeekChannel>) -> Self {
         self.deepseek = channel;
         self
+    }
+    /// What the session drivers share with the starts: the clients' places,
+    /// the folder of receipts and notes, and how a command line is run.
+    pub(super) fn parts(&self) -> (&StartConfig, &Path, &Arc<dyn ProcessRunner>) {
+        (&self.config, &self.receipts, &self.runner)
+    }
+    /// Where the session drivers look for a client's command line: tests
+    /// that name the commands (`set_commands`) find none of this computer's.
+    pub(super) fn finds(&self) -> Finds {
+        match &self.commands {
+            None => |config, name| config.program(name),
+            Some(_) => |_, _| None,
+        }
     }
     /// Tests run the code behind a closed use; the app never does.
     #[cfg(any(test, feature = "fixtures"))]
@@ -320,7 +333,7 @@ pub(crate) fn desktop_in(entries: &[PathBuf], provider: Provider) -> bool {
 }
 
 /// A JSON file under 1 MiB, or null when it is missing, larger or not JSON.
-fn read_json(path: &Path) -> Value {
+pub(super) fn read_json(path: &Path) -> Value {
     fs::read(path)
         .ok()
         .filter(|bytes| bytes.len() < 1024 * 1024)

@@ -1,7 +1,9 @@
 //! What was sent, kept a week: who to whom, the chain and pass, where the
 //! answer is. Never the words: only their fingerprint.
 use super::exchanges::Teller;
-use agent_hud_platform::delivery::{self, PromptForm, Provider};
+use super::journal_file::JournalFile;
+use super::starters::Starters;
+use agent_hud_platform::delivery::{PromptForm, Provider};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -134,28 +136,24 @@ impl Message {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct File {
-    messages: Vec<Message>,
-}
-
 pub struct Journal {
-    path: PathBuf,
+    file: JournalFile,
     /// Oldest first.
     messages: Vec<Message>,
     teller: Teller,
+    /// Who started which session, kept past this journal's week.
+    starters: Starters,
 }
 impl Journal {
     pub fn load(path: PathBuf) -> Self {
-        let messages = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
-            .unwrap_or_default()
-            .messages;
+        let mut starters = Starters::load(path.with_file_name("started-by.json"));
+        let (file, messages) = JournalFile::open(path);
+        starters.note(&messages);
         Self {
-            path,
+            file,
             messages,
             teller: Teller::default(),
+            starters,
         }
     }
     /// Has `teller` tell of every record, these first.
@@ -167,22 +165,16 @@ impl Journal {
         &self.teller
     }
     pub fn save(&mut self) {
-        self.write();
+        self.file.save(&mut self.messages);
+        self.starters.note(&self.messages);
         self.teller.tell(&self.messages, None);
-    }
-    fn write(&self) {
-        let _ = delivery::atomic_json(
-            &self.path,
-            &File {
-                messages: self.messages.clone(),
-            },
-        );
     }
     /// Adds a message, whose `words` are told on and not kept.
     pub fn add(&mut self, message: Message, words: &str) {
         let id = message.id.clone();
         self.messages.push(message);
-        self.write();
+        self.file.save(&mut self.messages);
+        self.starters.note(&self.messages);
         self.teller.tell(&self.messages, Some((&id, words)));
     }
     pub fn find(&self, id: &str) -> Option<&Message> {

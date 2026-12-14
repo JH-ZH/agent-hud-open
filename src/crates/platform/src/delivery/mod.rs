@@ -10,14 +10,14 @@ mod claude;
 mod codex;
 mod controls;
 pub use controls::{Holding, TurnControls};
-/// Codex with one engine alone chosen (agents `brand::Choice`).
-#[path = "codex/chosen.rs"]
-mod codex_chosen;
-/// The engine the person chose alone for Codex, where one is.
+/// The kind of engine the person chose alone for Codex, where one is (agents
+/// `brand::Choice`). With the command line alone, the desktop app is not asked
+/// to run a message: a thread nothing holds runs it in `codex exec`.
 pub fn codex_pinned() -> Option<agent_hud_agents::brand::Kind> {
-    codex_chosen::pinned()
+    crate::brand::chosen(&agent_hud_agents::codex::brand::BRAND).kind()
 }
 mod deepseek;
+mod driver;
 mod files;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
@@ -27,14 +27,17 @@ pub mod kap;
 pub mod models;
 pub mod process;
 mod provider;
+mod qwen;
 mod reach;
 mod sending;
+pub mod slash;
 mod way;
 /// Whether a phone may continue an agent's sessions, by its brand.
 pub use crate::brand::phone_continues as brand_phone_continues;
 mod service;
 mod setup;
 mod starts;
+mod steer;
 mod take_back;
 mod targets;
 pub mod undelivered;
@@ -67,15 +70,21 @@ pub use codex::{
     NativeCodexTransport, QueueRoute,
 };
 pub use deepseek::DeepSeekChannel;
+pub use driver::{
+    Along, Came, Cannot, Hold, Holder, SessionDrivers, SessionRef, Takeover, WayIn, Why as NotNow,
+};
 pub use files::atomic_json;
 pub use handoffs::Handoffs;
 pub use host::private_dir;
 use serde::{Deserialize, Serialize};
 pub use service::hook_session_key;
 use service::valid_session_id;
+pub use slash::SlashCommand;
+pub use starts::{failure_words, refusal_code as start_refusal_code};
 pub use starts::{
     installed_agy, AppChoices, ClaudeMove, ClientChoices, HandoffCheck, KeptRefusal,
     PermissionLevel, SessionStarts, StartApp, StartConfig, StartOffer, StartReceipt, StartRequest,
+    Unstarted, BYPASS_UNCONSENTED,
 };
 use std::{
     collections::HashMap,

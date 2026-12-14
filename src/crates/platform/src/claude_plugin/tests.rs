@@ -167,7 +167,7 @@ fn the_huds_answer_goes_to_a_loaded_session_and_tidies_what_was_taken() {
         .reaches("claude", SESSION)
         .unwrap_err()
         .note
-        .contains("Settings → Messages"));
+        .contains("Settings → Agents"));
     check_in(&channel, SESSION, br#"{"at":1}"#);
     assert!(replies.reaches("claude", SESSION).is_ok());
     assert!(replies.reaches("codex", SESSION).is_err());
@@ -398,6 +398,33 @@ fn the_sweep_leaves_claimed_words_until_they_are_started_or_long_abandoned() {
     assert!(!gone("abandoned"));
     channel.sweep(now + CLAIM_LIFETIME + Duration::from_secs(5));
     assert!(gone("abandoned"));
+}
+
+/// Words a client's own queue has are kept for a day, so what becomes of
+/// them is still read, and for a minute once they left it. Claude Code has a
+/// steer for as long as the tool call under way runs.
+#[test]
+fn the_sweep_leaves_words_the_client_still_has_for_a_day() {
+    let temp = tempfile::tempdir().unwrap();
+    let channel = ClaudeChannel::new(temp.path().join("channel"));
+    let now = SystemTime::now();
+    let file = |id: &str| channel.prompt("s1", id).unwrap();
+    for (id, body) in [
+        ("waits", json!({"takenAt":1,"queuedAt":2,"steering":"p1"})),
+        (
+            "went",
+            json!({"takenAt":1,"startedAt":2,"steeredInto":"p1"}),
+        ),
+    ] {
+        channel.leave_steer("s1", id, "Hello", true, now).unwrap();
+        write_json(&file(id), &body).unwrap();
+    }
+    channel.sweep(now + Duration::from_secs(120));
+    assert!(!file("went").exists());
+    channel.sweep(now + QUEUED_LIFETIME - Duration::from_secs(60));
+    assert!(file("waits").exists());
+    channel.sweep(now + QUEUED_LIFETIME + Duration::from_secs(60));
+    assert!(!file("waits").exists());
 }
 
 /// The plugin is on where Claude Code's settings turn it on, off where the

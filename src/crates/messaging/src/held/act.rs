@@ -13,6 +13,9 @@ pub enum HeldStep {
     Done,
     /// A delivery into the same session is under way: try again once it ends.
     Wait,
+    /// Its session to take over with the lock let go, so that the message can
+    /// be sent. Where that fails, `not_taken` is what the person is told.
+    Take(SessionTarget),
     /// Words to hand over with the lock let go, then `finish`.
     Deliver(Box<deliver::Pending>),
 }
@@ -49,6 +52,7 @@ impl Messaging {
                 "code": row.shown_code(),
                 "stage": row.stage,
                 "actions": self.actions(row, host, &extras, &loaded),
+                "takeover": self.held_takeover(row, self.ways(row, host, &extras, &loaded).is_some()),
             })
         });
         json!({"messages": rows.collect::<Vec<_>>()})
@@ -62,7 +66,16 @@ impl Messaging {
         loaded: &std::collections::BTreeSet<String>,
     ) -> Vec<&'static str> {
         let mut actions = Vec::new();
-        if let Some(ways) = self.ways(row, host, extras, loaded) {
+        let ways = self.ways(row, host, extras, loaded);
+        // A session another program let go of is taken over first, where
+        // nothing else would send the message.
+        if self
+            .held_takeover(row, ways.is_some())
+            .is_some_and(|takeover| takeover.may_take())
+        {
+            actions.push("takeOver");
+        }
+        if let Some(ways) = ways {
             if ways.steer {
                 actions.push("steer");
             }
@@ -149,6 +162,7 @@ impl Messaging {
                 Ok(HeldStep::Done)
             }
             ("queue" | "steer", Stage::Parked) => self.send_held(row, action == "steer", host, now),
+            ("takeOver", Stage::Parked | Stage::Queued) => self.held_session(&row, language),
             _ => Err(words::held_changed(language)),
         }
     }

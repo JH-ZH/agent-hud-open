@@ -972,7 +972,7 @@ fn while_the_switch_is_off_every_call_is_refused_saying_where_to_turn_it_on() {
     assert!(answer["reason"]
         .as_str()
         .unwrap()
-        .contains("Settings → Messages"));
+        .contains("Settings → Agents"));
     assert!(world.codex.0.lock().unwrap().is_empty());
 }
 
@@ -1592,6 +1592,16 @@ fn a_deepseek_harness_session_starts_through_its_plugin_in_a_running_host() {
     assert_eq!(start["state"], "started", "{start}");
     // Named as list_sessions will name it, so its answer is found.
     assert_eq!(start["sessionId"], HARNESS_TWO);
+    // Kept as the new session's starter, past the journal's week, for the
+    // lists to show it under the session that asked.
+    let kept: Value = serde_json::from_slice(
+        &std::fs::read(world.fixture.root.join("data/messaging/started-by.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(kept["rows"][0]["source"], "deepseek");
+    assert_eq!(kept["rows"][0]["id"], HARNESS_TWO);
+    assert_eq!(kept["rows"][0]["starterSource"], "claude");
+    assert_eq!(kept["rows"][0]["starter"], CLAUDE);
     let asked = host.join().unwrap();
     assert_eq!(asked["cwd"], json!(world.fixture.home().join("project")));
     let text = asked["text"].as_str().unwrap();
@@ -3377,17 +3387,22 @@ fn stored_a_steers_answer_is_read_from_the_turn_it_went_into() {
 #[test]
 fn a_steer_to_a_client_that_takes_none_is_refused_before_anything_is_sent() {
     let mut world = World::on();
+    let cursor = "cursor:session-1";
+    world.snapshot["sessions"].as_array_mut().unwrap().push(json!(
+        {"id":cursor,"source":"cursor","title":"The page","state":"running","parentId":null,"updatedAt":"2026-10-22T00:58:00Z","liveFacts":{}}
+    ));
     let answer = world.call(
         Some(("codex", CODEX)),
         "send_message",
-        json!({"to":CLAUDE,"text":"Stop: the API is v2 now.","delivery":"steer"}),
+        json!({"to":cursor,"text":"Stop: the API is v2 now.","delivery":"steer"}),
     );
     assert_eq!(answer["state"], "refused");
     assert!(answer["reason"]
         .as_str()
         .unwrap()
-        .contains("Claude Code sessions cannot be steered"));
-    assert!(!world.channel.join(format!("prompts/{CLAUDE}")).exists());
+        .contains("Cursor sessions cannot be steered"));
+    let channel = world.fixture.root.join("client-receipts/hook-channel");
+    assert!(!channel.join("prompts").exists());
 }
 
 #[test]
@@ -3537,6 +3552,7 @@ mod commit;
 mod exchanges;
 mod flying;
 mod held;
+mod journal_file;
 mod kept_folders;
 mod kimi;
 mod known;
@@ -3544,6 +3560,7 @@ mod models;
 mod pick_up;
 mod replaces;
 mod steer;
+mod steer_claude;
 
 /// The follow-up the journal kept for message `id`, and the words it carried
 /// into the Claude Code session `session`.

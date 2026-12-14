@@ -24,7 +24,9 @@ impl LocalClients {
         if let Some(refused) = self.codex_turn_refused(&request) {
             return Err(refused);
         }
-        validate(&request)?;
+        let taken = request.provider == Provider::Codex
+            && self.taken_over(Provider::Codex, &request.session_id);
+        validate(&request, taken)?;
         let gate = self.gate(request.provider, &request.session_id);
         let _guard = gate
             .lock()
@@ -65,7 +67,11 @@ impl LocalClients {
         let acp_mode = request.reasoning_effort.is_none()
             && request.permission.is_some()
             && self.to_server(request.provider, &request.session_id);
-        if request.sets_session() && !acp_mode {
+        if request.sets_session()
+            && !acp_mode
+            && !taken
+            && !self.claude_sets_effort(&request, asked.by)
+        {
             return Err(Failure::Unsupported(format!(
                 "A message to {} cannot set a thinking or permission level",
                 request.provider.as_str()
@@ -93,6 +99,7 @@ impl LocalClients {
             .cloned()
             .ok_or_else(|| Failure::Unavailable("Unknown or child session target".into()))?;
         if request.provider == Provider::Claude {
+            self.check_slash(&request, asked.by)?;
             ClaudeChannel::new(self.paths.claude_channel.clone()).check_request(&request, now)?;
         }
         if request.provider == Provider::DeepSeek {
@@ -141,8 +148,9 @@ impl LocalClients {
             Provider::Claude => match way {
                 Some(Ok(Means::Plugin)) => ClaudeChannel::new(self.paths.claude_channel.clone())
                     .leave(&request, now)
-                    .map(|state| {
+                    .map(|(state, turn)| {
                         receipt.state = state;
+                        receipt.turn_id = turn;
                         receipt.reason = None;
                         receipt.clone()
                     }),
@@ -151,10 +159,8 @@ impl LocalClients {
             },
             // Codex's transport is asked only where the brand has a way.
             Provider::Codex => match way {
-                Some(Err(why)) => Err(Failure::Unsupported(why)),
-                _ => self
-                    .codex
-                    .deliver(&self.paths.codex_data, &target, &request, self.timeout),
+                Some(Err(why)) if !taken => Err(Failure::Unsupported(why)),
+                _ => self.send_to_codex(&target, &request),
             },
             // Its ACP server for the sessions Agent HUD started with it;
             // its language server, while that switch is on, for the rest.
@@ -296,7 +302,9 @@ impl LocalClients {
     }
 }
 
-fn validate(request: &SendRequest) -> Result<()> {
+/// `taken`: a Codex thread Agent HUD took over, which takes a model,
+/// thinking level and permission level with each message.
+fn validate(request: &SendRequest, taken: bool) -> Result<()> {
     if !valid_session_id(request.provider, &request.session_id)
         || !valid_name(&request.request_id)
         || (request.operation != Operation::Interrupt && request.text.trim().is_empty())
@@ -305,7 +313,7 @@ fn validate(request: &SendRequest) -> Result<()> {
         return Err(Failure::InvalidInput("session/request/text".into()));
     }
     // Codex says itself what it never takes, before anything is recorded.
-    if let Some(why) = (request.provider == Provider::Codex)
+    if let Some(why) = (request.provider == Provider::Codex && !taken)
         .then(|| codex::refusal(request))
         .flatten()
     {

@@ -8,7 +8,6 @@
 pub(super) use super::generic::{measure_screens, panel_builder, screen, set_drag_cursor, shown};
 use super::{InteractiveRegion, LogicalRect, Point, Rect};
 use gtk::{cairo, prelude::*};
-use gtk_layer_shell::{self as layer, LayerShell};
 use std::{
     collections::HashMap,
     sync::{
@@ -17,8 +16,11 @@ use std::{
     },
     time::Duration,
 };
+#[path = "linux/layer_shell.rs"]
+mod layer;
 #[path = "linux/pointer.rs"]
 mod pointer;
+use layer::LayerShell;
 use pointer::track_pointer;
 pub(super) use pointer::{global_pointer, left_mouse_down, pointer_keys};
 
@@ -249,6 +251,13 @@ pub(super) fn set_ignore_cursor(
     regions: &[InteractiveRegion],
 ) -> Result<(), String> {
     if surface(window.label()).is_none() {
+        // Refused for want of layer-shell (GNOME), the HUD window was made
+        // but never shown, so GTK has given it no window of its own yet. tao
+        // takes that window for granted when it ignores the cursor, and the
+        // app ended there. Nothing shows, so nothing is passed through.
+        if edge_hud_unsupported().is_some() {
+            return Ok(());
+        }
         return super::generic::set_ignore_cursor(window, ignored, regions);
     }
     let rectangles: Option<Vec<_>> = ignored.then(|| {

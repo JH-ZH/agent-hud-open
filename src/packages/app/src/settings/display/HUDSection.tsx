@@ -1,5 +1,6 @@
-/* The resting HUD on the selected screen. Style: a preview, its mode, size
- * and look (appearance, glass, transparency). Usage: what a Floating HUD's
+/* The resting HUD on the selected screen. Style: a preview, its mode, size,
+ * logos and look (glass, transparency), and the resets of the style and the
+ * position. Usage: what a Floating HUD's
  * logos say of each agent's usage. */
 import { modePatch } from "../../lib/mode-patch";
 import type { Snapshot } from "@agent-hud/protocol";
@@ -9,6 +10,7 @@ import { Segments } from "../SettingsControls";
 import { SmallHUDPreview } from "../SmallHUDPreview";
 import { GlassRow } from "./GlassRow";
 import { TransparencyRows } from "./TransparencyRows";
+import { ResetStyleRows } from "./ResetRows";
 import { displayControls, type DisplayProps } from "./controls";
 
 /** What a Simple mark draws, in a sentence. */
@@ -122,29 +124,14 @@ export function StyleSection({
           )}
         </>
       )}
-      <Row
-        title={t("Appearance")}
-        subtitle={
-          config.hasNotch && config.mode === "notch"
-            ? t("The notch stays black; its panel uses this.")
-            : undefined
-        }
-      >
-        <Segments
-          label={t("HUD appearance")}
-          value={config.appearance}
-          options={[
-            ["system", t("System")],
-            ["light", t("Light")],
-            ["dark", t("Dark")],
-          ]}
-          change={(value) =>
-            update({ appearance: value as HUDConfig["appearance"] })
-          }
-        />
-      </Row>
+      {toggle(
+        "botLogos",
+        t("Bot logos"),
+        t("Agents show as bots while they work."),
+      )}
       <GlassRow config={config} update={update} t={t} />
       <TransparencyRows config={config} update={update} t={t} />
+      <ResetStyleRows config={config} update={update} t={t} />
     </Section>
   );
 }

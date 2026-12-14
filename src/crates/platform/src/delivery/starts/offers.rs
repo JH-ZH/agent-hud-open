@@ -87,20 +87,7 @@ impl SessionStarts {
             if check_open(self.access, provider, Use::Starts, asked).is_err() {
                 continue;
             }
-            // Each only where it is installed: Antigravity's app alone will
-            // do while its language server is open, else its command line is
-            // needed, as Pi's and OpenCode's are.
-            let offered = match provider {
-                Provider::DeepSeek => self.starts_deepseek(),
-                Provider::Antigravity if !self.antigravity_service() => self.agy().is_ok(),
-                Provider::Antigravity => self.agy_program().is_some() || self.desktop(provider),
-                Provider::Pi | Provider::OpenCode => self.command(provider).is_some(),
-                _ if self.kap_drives(provider).is_some() => self.starts_over_kap(provider),
-                _ if provider.over_acp() => self.starts_over_acp(provider),
-                Provider::Codex => self.can_start_codex(),
-                _ => self.executable(provider).is_some(),
-            };
-            if !offered {
+            if !self.can_start(provider) {
                 continue;
             }
             let name = provider.as_str();
@@ -163,6 +150,7 @@ impl SessionStarts {
                 .map(|level| OfferedLevel {
                     default: default.as_deref() == Some(level.id.as_str()),
                     never_asks: level.never_asks,
+                    needs_consent: level.needs_consent,
                     id: level.id,
                     name: level.name,
                 })
@@ -180,6 +168,47 @@ impl SessionStarts {
             });
         }
         offers
+    }
+    /// Whether `provider` can start a session here now. Each only where it
+    /// is installed: Antigravity's app alone will do while its language
+    /// server is open, else its command line is needed, as Pi's and
+    /// OpenCode's are.
+    pub(super) fn can_start(&self, provider: Provider) -> bool {
+        match provider {
+            Provider::DeepSeek => self.starts_deepseek(),
+            Provider::Antigravity if !self.antigravity_service() => self.agy().is_ok(),
+            Provider::Antigravity => self.agy_program().is_some() || self.desktop(provider),
+            Provider::Pi | Provider::OpenCode => self.command(provider).is_some(),
+            _ if self.kap_drives(provider).is_some() => self.starts_over_kap(provider),
+            _ if provider.over_acp() => self.starts_over_acp(provider),
+            Provider::Codex => self.can_start_codex(),
+            _ => self.executable(provider).is_some(),
+        }
+    }
+    /// The clients the person uses here that cannot start a session now,
+    /// each with why: one with a session in `sessions` or its desktop app
+    /// installed, whose starts Agent HUD has not closed for `by`, and that
+    /// `offers_by` leaves out because what starts it is missing (Claude
+    /// Code's command line, say, where only the desktop app is installed).
+    /// A phone or page shows them greyed out, so a missing agent says why.
+    pub fn unstarted(&self, sessions: &[Value], by: By) -> Vec<Unstarted> {
+        let asked = Asked { by, agent: None };
+        started()
+            .filter(|&provider| check_open(self.access, provider, Use::Starts, asked).is_ok())
+            .filter(|&provider| {
+                sessions
+                    .iter()
+                    .any(|session| session["source"] == provider.as_str())
+                    || self.desktop(provider)
+            })
+            .filter(|&provider| !self.can_start(provider))
+            .map(Unstarted::missing)
+            .collect()
+    }
+    /// Why `provider` cannot start a session here now, whether or not the
+    /// person uses it; None where it can.
+    pub fn missing(&self, provider: Provider) -> Option<Unstarted> {
+        (!self.can_start(provider)).then(|| Unstarted::missing(provider))
     }
     pub(super) fn recent_folders(&self, recent: impl Iterator<Item = PathBuf>) -> Vec<String> {
         let mut folders = Vec::new();
@@ -202,17 +231,23 @@ impl SessionStarts {
     pub fn update_offers_ref(&self) -> &[StartOffer] {
         &self.offers
     }
-    pub(super) fn project_folder(&self, path: &str) -> Option<PathBuf> {
-        let expanded = if path == "~" {
+    /// The folder an offer names. An offer is written from the folder to
+    /// start in, so it is read back as it is: a Harness workspace that is a
+    /// worktree, Codex's own included, starts in that worktree.
+    pub(super) fn offered_path(&self, offered: &str) -> Option<PathBuf> {
+        let expanded = if offered == "~" {
             self.config.home.clone()
-        } else if let Some(tail) = path.strip_prefix("~/") {
+        } else if let Some(tail) = offered.strip_prefix("~/") {
             self.config.home.join(tail)
         } else {
-            PathBuf::from(path)
+            PathBuf::from(offered)
         };
-        if !expanded.is_absolute() {
-            return None;
-        }
+        expanded.is_absolute().then_some(expanded)
+    }
+    /// The project a session in `path` belongs to: a Claude Code worktree's
+    /// repository. None for Codex's own worktrees, which are no project.
+    pub(super) fn project_folder(&self, path: &str) -> Option<PathBuf> {
+        let expanded = self.offered_path(path)?;
         if expanded.starts_with(self.config.home.join(".codex/worktrees")) {
             return None;
         }
@@ -242,19 +277,27 @@ impl SessionStarts {
         if let Some(known) = folders.iter().find(|known| known.as_str() == folder) {
             return Some(known.clone());
         }
-        let wanted = self.folder_key(folder)?;
-        folders
-            .iter()
-            .find(|known| self.folder_key(known).as_deref() == Some(wanted.as_str()))
+        // The folder itself first, since an offer may be a worktree (a
+        // Harness workspace); then the project it belongs to.
+        [self.offered_path(folder), self.project_folder(folder)]
+            .into_iter()
+            .flatten()
+            .map(|wanted| Self::folder_key(&wanted))
+            .find_map(|wanted| {
+                folders.iter().find(|known| {
+                    self.offered_path(known)
+                        .is_some_and(|known| Self::folder_key(&known) == wanted)
+                })
+            })
             .cloned()
     }
     /// How this host tells two spellings of one folder apart: its path with
     /// every link followed (a directory junction, a symbolic link), as the
     /// file system itself compares folder names.
-    fn folder_key(&self, folder: &str) -> Option<String> {
-        let path = self.project_folder(folder)?;
-        let path = path.canonicalize().unwrap_or(path);
-        Some(crate::os::comparable_folder(&path.to_string_lossy()))
+    fn folder_key(path: &Path) -> String {
+        let followed = path.canonicalize();
+        let path = followed.as_deref().unwrap_or(path);
+        crate::os::comparable_folder(&path.to_string_lossy())
     }
     pub(super) fn written(&self, path: &Path) -> String {
         if path == self.config.home {

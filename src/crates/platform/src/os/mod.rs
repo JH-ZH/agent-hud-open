@@ -6,6 +6,16 @@ use std::{
     path::{Path, PathBuf},
 };
 pub(crate) type Environment = HashMap<String, String>;
+
+/// What the person's shell sets, read once at launch and on "Check again"
+/// (`installs::refresh`): the folders on its `PATH`, and its other variables
+/// where the host's shell has start-up files of its own (none on Windows,
+/// whose programs take the registry's environment).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ShellReading {
+    pub path: Vec<PathBuf>,
+    pub variables: std::collections::BTreeMap<String, String>,
+}
 #[cfg(target_os = "macos")]
 #[path = "macos/mod.rs"]
 mod target;
@@ -255,8 +265,8 @@ mod tests {
 
     /// The sources every agent's descriptor names, under a home without
     /// variables set (Grok Bot's cache is left out: only macOS has it;
-    /// Cursor's, Goose's and the editors' places differ by OS and are
-    /// checked after).
+    /// Cursor's, Goose's, Alma's and the editors' places differ by OS and
+    /// are checked after).
     #[test]
     fn roots_follow_the_descriptors() {
         let home = Path::new("/h");
@@ -267,7 +277,7 @@ mod tests {
         };
         let roots = all
             .iter()
-            .filter(|root| !matches!(root.provider, "grok-bot" | "cursor" | "goose"))
+            .filter(|root| !matches!(root.provider, "grok-bot" | "cursor" | "goose" | "alma"))
             .filter(|root| !in_editor(root))
             .map(|root| {
                 let path = root.path.strip_prefix(home).unwrap().to_owned();
@@ -377,6 +387,17 @@ mod tests {
             home.join(".local/share/goose/sessions")
         };
         assert_eq!(goose, [expected]);
+        // Alma: its database in the application data folder, where it ships.
+        let alma = all
+            .iter()
+            .filter(|root| root.provider == "alma")
+            .map(|root| root.path.clone())
+            .collect::<Vec<_>>();
+        let expected = match OS {
+            agent_hud_agents::Os::Linux => vec![],
+            _ => vec![app_data.join("Alma/chat_threads.db")],
+        };
+        assert_eq!(alma, expected);
     }
 
     #[test]

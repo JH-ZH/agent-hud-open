@@ -11,15 +11,18 @@ use super::*;
 use agent_hud_agents::brand::Kind;
 use std::path::Path;
 
+mod archive;
 mod exec;
+mod session;
+pub(in crate::delivery) use session::SessionDriver;
+mod threads;
+pub use threads::{open_threads_excluding, thread_active, thread_archived, thread_open};
 mod model_list;
-mod project;
 #[cfg(windows)]
 mod projects;
 mod queue;
 mod route;
 pub(super) use model_list::{models, persist_started_thread, thread_start};
-pub(super) use project::Project;
 #[cfg(windows)]
 pub(super) use projects::{project_for_folder, projects};
 #[cfg(all(test, unix))]
@@ -50,6 +53,32 @@ pub trait CodexTransport: Send + Sync {
         request: &SendRequest,
         timeout: Duration,
     ) -> Result<Receipt>;
+    /// `deliver`, for a thread Agent HUD took over (`SessionDrivers::
+    /// take`): it runs in Agent HUD's own `codex exec resume`, never
+    /// in the queue, which would wake the desktop app to take it back.
+    fn deliver_own(
+        &self,
+        data: &Path,
+        target: &SessionTarget,
+        request: &SendRequest,
+        timeout: Duration,
+    ) -> Result<Receipt> {
+        self.deliver(data, target, request, timeout)
+    }
+    /// Whether threads can be archived in Codex through this transport.
+    fn archives(&self) -> bool {
+        false
+    }
+    /// Archives `threads` in Codex, or restores them: what came of each.
+    fn archive(
+        &self,
+        _data: &Path,
+        threads: &[String],
+        _archived: bool,
+        _timeout: Duration,
+    ) -> Vec<Came> {
+        vec![Came::Unsupported; threads.len()]
+    }
 }
 /// The installed clients, reached through the Codex `queue` names; none
 /// where no Codex is installed.
@@ -72,6 +101,38 @@ impl CodexTransport for NativeCodexTransport {
             request,
             timeout,
             self.queue.as_ref(),
+        )
+    }
+    fn deliver_own(
+        &self,
+        data: &Path,
+        target: &SessionTarget,
+        request: &SendRequest,
+        _timeout: Duration,
+    ) -> Result<Receipt> {
+        deliver_own(
+            &process::NativeProcessRunner,
+            data,
+            target,
+            request,
+            self.queue.as_ref(),
+        )
+    }
+    fn archives(&self) -> bool {
+        self.queue
+            .as_ref()
+            .is_some_and(|route| !route.programs().is_empty())
+    }
+    fn archive(
+        &self,
+        data: &Path,
+        threads: &[String],
+        archived: bool,
+        timeout: Duration,
+    ) -> Vec<Came> {
+        self.queue.as_ref().map_or_else(
+            || vec![Came::Unsupported; threads.len()],
+            |route| archive::pass(route, data, threads, archived, timeout),
         )
     }
 }
@@ -164,7 +225,7 @@ pub(super) fn way(app: bool, held: bool) -> Way {
 /// Whether the desktop app is here to run what is queued: installed, and
 /// not passed over by the command line chosen alone for Codex.
 fn app_here(route: &QueueRoute) -> bool {
-    desktop_installed(&route.applications) && super::codex_chosen::pinned() != Some(Kind::Cli)
+    desktop_installed(&route.applications) && super::codex_pinned() != Some(Kind::Cli)
 }
 
 /// Hands `text` to `thread` by [`way`]: queued, and the thread woken in
@@ -181,7 +242,7 @@ pub(super) fn hand(
     let app = app_here(route);
     match way(app, thread_open(data, thread)) {
         Way::Exec => {
-            exec::run_resumed(runner, route, data, thread, text)?;
+            exec::run_resumed(runner, route, data, thread, text, &[])?;
             Ok(Handed::Running)
         }
         Way::Queue => {
@@ -193,132 +254,6 @@ pub(super) fn hand(
     }
 }
 
-/// Whether an app has the thread open now: Codex holds the thread's writer
-/// lock for as long as it has the thread loaded (the desktop app for hours
-/// after its last turn). Asked without waiting, and let go at once.
-pub fn thread_open(data: &Path, thread: &str) -> bool {
-    let Ok(file) = std::fs::File::open(
-        data.join("thread-writer-locks")
-            .join(format!("{thread}.lock")),
-    ) else {
-        return false;
-    };
-    match file.try_lock_shared() {
-        Ok(()) => {
-            let _ = file.unlock();
-            false
-        }
-        Err(std::fs::TryLockError::WouldBlock) => true,
-        Err(std::fs::TryLockError::Error(_)) => false,
-    }
-}
-
-/// Thread ids whose writer lock an app currently holds in `data`, skipping any
-/// id for which `exclude` returns true (for example, threads already present
-/// in the 24-hour snapshot) so their lock files are not probed unnecessarily.
-pub fn open_threads_excluding(data: &Path, exclude: impl Fn(&str) -> bool) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(data.join("thread-writer-locks")) else {
-        return Vec::new();
-    };
-    let mut ids = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let text = name.to_str()?;
-            if text.starts_with('.') {
-                return None;
-            }
-            let id = text.strip_suffix(".lock")?;
-            (!id.is_empty() && !exclude(id) && thread_open(data, id)).then(|| id.to_owned())
-        })
-        .collect::<Vec<_>>();
-    ids.sort();
-    ids
-}
-
-fn safe_thread_id(thread: &str) -> bool {
-    !thread.is_empty() && !thread.contains('/') && !thread.contains('\\') && !thread.contains("..")
-}
-
-/// Whether `thread` has an archived rollout in `data/archived_sessions`.
-fn archived_in_folder(data: &Path, thread: &str) -> bool {
-    let Ok(entries) = std::fs::read_dir(data.join("archived_sessions")) else {
-        return false;
-    };
-    let suffix = format!("-{thread}.jsonl");
-    let exact = format!("{thread}.jsonl");
-    entries.flatten().any(|entry| {
-        entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name == exact || name.ends_with(&suffix))
-    })
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SqliteThread {
-    Active,
-    Excluded,
-    Missing,
-}
-
-fn sqlite_thread_state(data: &Path, thread: &str) -> SqliteThread {
-    use rusqlite::{Connection, OpenFlags, OptionalExtension};
-    let db_path = data.join("state_5.sqlite");
-    if !db_path.is_file() {
-        return SqliteThread::Missing;
-    }
-    let Ok(conn) = Connection::open_with_flags(
-        &db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    ) else {
-        return SqliteThread::Missing;
-    };
-    let _ = conn.busy_timeout(Duration::from_millis(50));
-    let row: rusqlite::Result<Option<(i64, String, String)>> = conn
-        .query_row(
-            "SELECT archived, rollout_path, source FROM threads WHERE id = ?1",
-            [thread],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional();
-    match row {
-        Ok(Some((archived, rollout_path, source))) => {
-            if archived != 0 || source.trim_start().starts_with("{\"subagent\"") {
-                return SqliteThread::Excluded;
-            }
-            if (!rollout_path.is_empty() && Path::new(&rollout_path).is_file())
-                || thread_open(data, thread)
-            {
-                SqliteThread::Active
-            } else {
-                SqliteThread::Excluded
-            }
-        }
-        Ok(None) | Err(_) => SqliteThread::Missing,
-    }
-}
-
-/// Whether `thread` is known to be archived (or a sub-agent in `state_5.sqlite`).
-pub fn thread_archived(data: &Path, thread: &str) -> bool {
-    !safe_thread_id(thread)
-        || archived_in_folder(data, thread)
-        || sqlite_thread_state(data, thread) == SqliteThread::Excluded
-}
-
-/// Whether `thread` still exists as a non-archived, non-subagent Codex thread
-/// (either live-locked via `thread-writer-locks` or active with an existing
-/// rollout in `state_5.sqlite`). Archived and deleted threads return `false`.
-pub fn thread_active(data: &Path, thread: &str) -> bool {
-    if !safe_thread_id(thread) || archived_in_folder(data, thread) {
-        return false;
-    }
-    match sqlite_thread_state(data, thread) {
-        SqliteThread::Active => true,
-        SqliteThread::Excluded => false,
-        SqliteThread::Missing => thread_open(data, thread),
-    }
-}
 /// Whether Codex's desktop app is installed in one of `applications`:
 /// Codex.app, or ChatGPT.app that carries it, in an app folder (macOS), or
 /// one of the app's own programs (Windows lists those).
@@ -329,4 +264,79 @@ pub fn desktop_installed(applications: &[std::path::PathBuf]) -> bool {
                 .iter()
                 .any(|app| folder.join(app).is_dir())
     })
+}
+
+/// Runs `request` in a `codex exec resume` of Agent HUD's own, for a thread
+/// it took over; refused while another program holds the thread again.
+pub(super) fn deliver_own(
+    runner: &dyn process::ProcessRunner,
+    data: &Path,
+    target: &SessionTarget,
+    request: &SendRequest,
+    queue: Option<&QueueRoute>,
+) -> Result<Receipt> {
+    // A thread Agent HUD has takes a model, thinking level and permission
+    // level with each message; never a steer or a stop (Open: later).
+    if matches!(request.operation, Operation::Steer | Operation::Interrupt) {
+        return Err(Failure::Unsupported(QUEUE_ONLY.into()));
+    }
+    let thread = target
+        .thread_id
+        .as_deref()
+        .filter(|thread| valid_uuid(thread))
+        .ok_or_else(|| Failure::InvalidInput("Codex thread identity".into()))?;
+    let route = queue
+        .ok_or_else(|| Failure::Unavailable("No Codex command line to run the message".into()))?;
+    if thread_open(data, thread) {
+        return Err(Failure::Unavailable(
+            "Another program opened the thread again".into(),
+        ));
+    }
+    let settings = exec::settings(request);
+    exec::run_resumed(runner, route, data, thread, &request.text, &settings)?;
+    Ok(Receipt {
+        provider: Provider::Codex,
+        session_id: target.session_id.clone(),
+        thread_id: target.thread_id.clone(),
+        request_id: request.request_id.clone(),
+        client_request_id: format!("agent-hud:{}", request.request_id),
+        turn_id: None,
+        owner_client_id: None,
+        state: DeliveryState::Started,
+        at_ms: millis(SystemTime::now()),
+        reason: Some(exec::RUNNING.into()),
+    })
+}
+
+impl LocalClients {
+    /// Hands `request` to its Codex thread: through Agent HUD's own `codex
+    /// exec resume` where Agent HUD took the thread over, else the usual way.
+    pub(super) fn send_to_codex(
+        &self,
+        target: &SessionTarget,
+        request: &SendRequest,
+    ) -> Result<Receipt> {
+        let data = &self.paths.codex_data;
+        if self.taken_over(Provider::Codex, &request.session_id) {
+            return self.codex.deliver_own(data, target, request, self.timeout);
+        }
+        self.codex.deliver(data, target, request, self.timeout)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Project {
+    id: String,
+    /// Each root as Codex lists it, and as the file system resolves it.
+    roots: Vec<(PathBuf, PathBuf)>,
+}
+
+impl Project {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) fn roots(&self) -> impl Iterator<Item = &Path> {
+        self.roots.iter().map(|(path, _)| path.as_path())
+    }
 }

@@ -15,9 +15,6 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tauri::Manager;
-#[path = "claude_plugin/actions.rs"]
-mod actions;
-pub(crate) use actions::{act, standing};
 
 /// Claude Code fetches nothing to install a local plugin, but may take a while.
 const COMMAND_TIME: Duration = Duration::from_secs(60);
@@ -109,7 +106,7 @@ fn install(
     let executable = executable.ok_or("Claude Code's command line is not installed")?;
     channel.prepare_plugin(folder)?;
     if plugin::installed_from(claude_config, folder) {
-        return Ok(());
+        return update(executable, claude_config, home);
     }
     if plugin::installed(claude_config) || plugin::marketplace_folder(claude_config).is_some() {
         take_out(executable, claude_config, home)?;
@@ -125,6 +122,15 @@ fn install(
         return Err("Claude Code still runs the plugin from another folder".into());
     }
     Ok(())
+}
+
+/// Has Claude Code copy the plugin from its folder again where the copy it
+/// keeps is another version than this build's; new sessions run this one.
+fn update(executable: &Path, claude_config: &Path, home: &Path) -> Result<(), String> {
+    if !plugin::behind(claude_config) {
+        return Ok(());
+    }
+    super::client_cli::run_client(executable, &plugin::update_arguments(), home, COMMAND_TIME)
 }
 
 /// A Claude Code too old for `plugin install --marketplace` only says the
@@ -157,7 +163,7 @@ fn install_error_in(error: String, executable: &Path, language: Language) -> Str
 /// a plugin the user has not, and only logs a failure.
 pub(crate) fn repair_on_launch(app: &tauri::AppHandle) {
     // The demo leaves the user's Claude Code alone.
-    if app.state::<super::AppState>().demo {
+    if crate::demo::leaves_clients_alone(app).is_err() {
         return;
     }
     let app = app.clone();
@@ -184,8 +190,8 @@ pub(crate) fn repair_on_launch(app: &tauri::AppHandle) {
 /// Installs the plugin again from `folder` when Claude Code lists it from
 /// another folder and its command line is here. Returns whether it did.
 /// When Claude Code runs it from `folder` already, rewrites what this
-/// version of the app changed in its files, which sessions read when they
-/// start.
+/// version of the app changed in its files, and has Claude Code copy them
+/// again where its copy is another version: sessions start from that copy.
 fn repair(
     channel: &ClaudeChannel,
     folder: &Path,
@@ -195,7 +201,12 @@ fn repair(
 ) -> Result<bool, String> {
     if plugin::installed_from(claude_config, folder) {
         channel.prepare_plugin(folder)?;
-        return Ok(false);
+        return match executable {
+            Some(executable) if plugin::behind(claude_config) => {
+                update(executable, claude_config, home).map(|()| true)
+            }
+            _ => Ok(false),
+        };
     }
     if executable.is_none() || !plugin::installed(claude_config) {
         return Ok(false);
@@ -207,6 +218,7 @@ fn repair(
 /// folder, installing it where it is missing. Returns whether it went in
 /// now.
 pub(crate) fn ensure(app: &tauri::AppHandle) -> Result<bool, String> {
+    crate::demo::leaves_clients_alone(app)?;
     let state = app.state::<ClaudePlugin>();
     let _owner = state.owner.lock().unwrap_or_else(PoisonError::into_inner);
     let home = agent_hud_runtime::home_directory()?;
@@ -289,6 +301,75 @@ pub async fn native_claude_plugin(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// What the plugin's button does now (`status`'s `fix`), and whether the
+/// person turned it off in Claude Code: for the check at launch.
+pub(crate) fn standing(app: &tauri::AppHandle) -> (Option<String>, bool) {
+    let state = app.state::<ClaudePlugin>();
+    let _owner = state.owner.lock().unwrap_or_else(PoisonError::into_inner);
+    let Ok(home) = agent_hud_runtime::home_directory() else {
+        return (None, false);
+    };
+    let executable = super::client_cli::executable("claudeCode");
+    let config = plugin::claude_config_directory(&home);
+    let answer = status(
+        &state.channel,
+        &state.folder,
+        executable.as_deref(),
+        &config,
+    );
+    let fix = answer["fix"].as_str().map(str::to_owned);
+    (fix, plugin::enabled(&config) == Some(false))
+}
+
+/// Runs one of Settings' actions on the plugin and answers its status.
+pub(crate) fn act(app: &tauri::AppHandle, action: &str) -> Result<Value, String> {
+    if action != "status" {
+        crate::demo::leaves_clients_alone(app)?;
+    }
+    let state = app.state::<ClaudePlugin>();
+    let _owner = state.owner.lock().unwrap_or_else(PoisonError::into_inner);
+    let home = agent_hud_runtime::home_directory()?;
+    let program = super::client_cli::program("claudeCode");
+    let executable = program.as_ref().map(|program| program.path.clone());
+    let config = plugin::claude_config_directory(&home);
+    match action {
+        "status" => {}
+        "install" => install(
+            &state.channel,
+            &state.folder,
+            executable.as_deref(),
+            &config,
+            &home,
+        )?,
+        "remove" => remove(&state.channel, executable.as_deref(), &config, &home)?,
+        // Taken out and put in again from this build's files.
+        "update" => {
+            let claude = executable.as_deref();
+            let claude = claude.ok_or("Claude Code's command line is not installed")?;
+            take_out(claude, &config, &home)?;
+            install(&state.channel, &state.folder, Some(claude), &config, &home)?;
+        }
+        // Turned on by the person, also where they turned it off.
+        "enable" => {
+            let claude = executable.as_deref();
+            let claude = claude.ok_or("Claude Code's command line is not installed")?;
+            let arguments = plugin::enable_arguments();
+            super::client_cli::run_client(claude, &arguments, &home, COMMAND_TIME)?;
+        }
+        _ => return Err("Unknown plugin action".into()),
+    }
+    let mut answer = status(
+        &state.channel,
+        &state.folder,
+        executable.as_deref(),
+        &config,
+    );
+    // Where the Claude Code it runs came from: "app" for the copy the
+    // Claude desktop app carries, when no other is installed.
+    answer["source"] = json!(program.map(|program| program.source));
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -518,6 +599,43 @@ mod tests {
         assert!(
             !root.join("calls").exists(),
             "Claude Code was asked nothing"
+        );
+    }
+
+    #[test]
+    fn the_launch_repair_has_claude_code_copy_a_new_version_of_our_plugin() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let config = root.join("claude-config");
+        let channel = ClaudeChannel::new(root.join("channel"));
+        let folder = root.join("plugin");
+        let claude = fake_claude(root, &config);
+        listed_from(&config, &folder);
+        let copy = root.join("cache/1.0.0");
+        fs::create_dir_all(&copy).unwrap();
+        let kept = |version: &str| {
+            fs::write(
+                config.join("plugins/installed_plugins.json"),
+                json!({"plugins":{"agent-hud@agent-hud":[{"scope":"user","version":version,"installPath":copy}]}})
+                    .to_string(),
+            )
+            .unwrap();
+        };
+        kept("1.0.0");
+        assert!(repair(&channel, &folder, Some(&claude), &config, root).unwrap());
+        assert_eq!(
+            fs::read_to_string(root.join("calls")).unwrap(),
+            "plugin update agent-hud@agent-hud --scope user\n"
+        );
+        kept(plugin::PLUGIN_VERSION);
+        assert!(!repair(&channel, &folder, Some(&claude), &config, root).unwrap());
+        assert_eq!(
+            fs::read_to_string(root.join("calls"))
+                .unwrap()
+                .lines()
+                .count(),
+            1,
+            "a copy of this version is left as it is"
         );
     }
 

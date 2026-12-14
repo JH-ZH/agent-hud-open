@@ -1,4 +1,4 @@
-use super::marks::TAIL;
+use super::TAIL;
 use super::*;
 use crate::{AgentHudCore, SourceRoot};
 use serde_json::json;
@@ -278,7 +278,10 @@ fn a_conversation_in_a_new_file_is_read_whole_though_it_grew() {
     };
     let (_, before) = generation(&mut core);
     // The conversation is written anew, longer than the file it replaces.
-    fs::remove_file(&path).unwrap();
+    // Its folder is new too: in the same one, NTFS gives a file made within 15
+    // seconds under a deleted one's name the old creation time.
+    fs::rename(root.join("conversations"), temp.path().join("replaced")).unwrap();
+    fs::create_dir(root.join("conversations")).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(20));
     drop(conversation(&path, 1..1301));
     assert_ne!(made(&path).unwrap(), first);

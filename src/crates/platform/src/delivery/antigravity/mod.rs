@@ -15,7 +15,9 @@ mod cascade_config;
 mod command_line;
 mod model_list;
 mod picker;
+mod session;
 pub(super) use model_list::models;
+pub(in crate::delivery) use session::SessionDriver;
 // The systems differ in the service a start picks.
 #[cfg(unix)]
 #[path = "unix.rs"]
@@ -168,15 +170,10 @@ fn start_on(
         ),
     );
     Ok(StartReceipt {
-        provider: Provider::Antigravity,
-        request_id: request.request_id.clone(),
         session_id: Some(id),
-        thread_id: None,
         state: if sent.is_ok() { "started" } else { "uncertain" }.into(),
         reason: sent.err().map(|e| e.to_string()),
-        job_id: None,
-        handoff_pending: false,
-        permission: None,
+        ..StartReceipt::blank(Provider::Antigravity, request.request_id.clone())
     })
 }
 
